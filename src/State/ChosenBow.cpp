@@ -777,10 +777,13 @@ namespace BowState {
                 cfg.Save();
             }
 
-            BOW_DEBUG_LOG("[ChosenBow] EnsureChosenBowInInventory returning {} after anyFound path",
-                          st.chosenBow.extra != nullptr);
+            // A bow that only exists in the actor's base container has no InventoryChanges entry yet, so no
+            // ExtraDataList can be attached. It is still in the inventory: equip it with a null extra and the
+            // engine creates the entry, which the next call picks up.
+            BOW_DEBUG_LOG("[ChosenBow] EnsureChosenBowInInventory returning true after anyFound path extra={}",
+                          static_cast<void*>(st.chosenBow.extra));
 
-            return st.chosenBow.extra != nullptr;
+            return true;
         }
 
         BOW_DEBUG_LOG("[ChosenBow] EnsureChosenBowInInventory chosen bow not found, clearing");
