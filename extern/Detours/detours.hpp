@@ -42,6 +42,9 @@
         #define _USER32_ 1
 
         #include <windows.h>
+        #ifdef GetObject
+            #undef GetObject
+        #endif
         #if (_MSC_VER < 1310)
         #else
             #pragma warning(push)

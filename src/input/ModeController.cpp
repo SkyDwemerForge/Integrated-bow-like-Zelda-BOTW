@@ -1,4 +1,4 @@
-#include "ModeController.h"
+#include "Input/ModeController.h"
 
 #include <chrono>
 #include <string_view>
@@ -617,7 +617,8 @@ namespace BowInput {
 
     bool BowModeController::IsWeaponDrawn(RE::Actor const* actor) {
         if (!actor) return false;
-        return actor && actor->IsWeaponDrawn();
+        auto const* st = actor->AsActorState();
+        return st && st->IsWeaponDrawn();
     }
 
     void BowModeController::SetWeaponDrawn(RE::Actor* actor, bool drawn) {

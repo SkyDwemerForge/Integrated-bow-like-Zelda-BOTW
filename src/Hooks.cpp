@@ -161,7 +161,10 @@ namespace {
             if (func != 0) reinterpret_cast<Fn*>(func)(a_dispatcher, arr);
         }
 
-        static void Install() { Hook::stl::write_call<PollInputDevicesHook>(RELOCATION_ID(67315, 68617), 0x7B); }
+        static void Install() {
+            Hook::stl::write_call<PollInputDevicesHook>(RELOCATION_ID(67315, 68617),
+                                                        REL::VariantOffset(0x7B, 0x7B, 0x81));
+        }
     };
 
     struct PlayerAnimGraphProcessEventHook {

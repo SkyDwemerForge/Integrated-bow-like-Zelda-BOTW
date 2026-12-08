@@ -1,4 +1,4 @@
-#include "InputHandler.h"
+#include "Input/InputHandler.h"
 
 #include <atomic>
 #include <chrono>

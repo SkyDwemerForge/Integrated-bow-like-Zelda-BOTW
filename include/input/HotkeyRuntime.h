@@ -1,5 +1,5 @@
 #pragma once
-#include "HotkeyDetector.h"
+#include "Input/HotkeyDetector.h"
 
 namespace BowInput {
     [[nodiscard]] const HotkeyConfig& GetHotkeyConfig() noexcept;

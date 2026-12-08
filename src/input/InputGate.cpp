@@ -1,4 +1,4 @@
-#include "InputGate.h"
+#include "Input/InputGate.h"
 
 #include "PCH.h"
 #include "SKSEMenuFramework.h"
@@ -12,7 +12,9 @@ namespace BowInput {
     bool IsPlayerStateBlockingInput(RE::PlayerCharacter* player) noexcept {
         if (!player) return false;
 
-        auto const* st = static_cast<RE::ActorState const*>(player);
+        // ActorState sits at a different offset before/after AE 1.6.629: use the runtime accessor, never a cast.
+        auto const* st = player->AsActorState();
+        if (!st) return false;
 
         if (st->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) {
             return true;

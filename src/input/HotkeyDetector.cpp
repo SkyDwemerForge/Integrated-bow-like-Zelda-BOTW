@@ -1,4 +1,4 @@
-#include "HotkeyDetector.h"
+#include "Input/HotkeyDetector.h"
 
 #include <ranges>
 #include <utility>

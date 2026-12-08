@@ -1,4 +1,4 @@
-#include "UI_IntegratedBow.h"
+#include "UI/UI_IntegratedBow.h"
 
 #include <array>
 
@@ -33,8 +33,7 @@ namespace {
     void DrawPendingApplyBar(IntegratedBow::BowConfig const& cfg) {
         constexpr float kButtonWidth = 160.0f;
 
-        ImGui::ImVec2 region{};
-        ImGui::GetContentRegionAvail(&region);
+        const ImGui::ImVec2 region = ImGui::GetContentRegionAvail();
         const float rightEdge = ImGui::GetCursorPosX() + region.x;
         ImGui::SetCursorPosX(rightEdge - kButtonWidth);
 

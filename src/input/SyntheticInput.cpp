@@ -1,4 +1,4 @@
-#include "SyntheticInput.h"
+#include "Input/SyntheticInput.h"
 
 #include <mutex>
 #include <queue>
@@ -27,39 +27,16 @@ namespace BowState::detail {
 
     }
 
+    // ButtonEvent::Create allocates the runtime size of the event (zeroed), sets the vtable and fills every field.
+    // Never allocate with sizeof(RE::ButtonEvent): that is the compile-time layout, not the game's.
     RE::ButtonEvent* MakeAttackButtonEvent(float value, float heldSecs) {
-        auto* ev = static_cast<RE::ButtonEvent*>(RE::malloc(sizeof(RE::ButtonEvent)));
-        if (!ev) {
-            return nullptr;
-        }
-
-        std::memset(ev, 0, sizeof(RE::ButtonEvent));
-
-        REL::Relocation<std::uintptr_t> vtbl{RE::VTABLE_ButtonEvent[0]};
-        *reinterpret_cast<std::uintptr_t*>(ev) = vtbl.address();
-
-        ev->next = nullptr;
-        ev->Init(RE::INPUT_DEVICE::kMouse, kAttackMouseIdCode, value, heldSecs, GetAttackUserEvent());
-
-        return ev;
+        return RE::ButtonEvent::Create(RE::INPUT_DEVICE::kMouse, GetAttackUserEvent(), kAttackMouseIdCode, value,
+                                       heldSecs);
     }
 
     RE::ButtonEvent* MakeGenericButtonEvent(RE::INPUT_DEVICE dev, const RE::BSFixedString& userEvent,
                                             std::uint32_t idCode, float value, float heldSecs) {
-        auto* ev = static_cast<RE::ButtonEvent*>(RE::malloc(sizeof(RE::ButtonEvent)));
-        if (!ev) {
-            return nullptr;
-        }
-
-        std::memset(ev, 0, sizeof(RE::ButtonEvent));
-
-        REL::Relocation<std::uintptr_t> vtbl{RE::VTABLE_ButtonEvent[0]};
-        *reinterpret_cast<std::uintptr_t*>(ev) = vtbl.address();
-
-        ev->next = nullptr;
-        ev->Init(dev, idCode, value, heldSecs, userEvent);
-
-        return ev;
+        return RE::ButtonEvent::Create(dev, userEvent, idCode, value, heldSecs);
     }
 
     void EnqueueSyntheticAttack(RE::ButtonEvent* ev) {

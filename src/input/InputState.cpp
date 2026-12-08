@@ -1,4 +1,4 @@
-#include "InputState.h"
+#include "Input/InputState.h"
 
 namespace BowInput {
     InputState& Inputs() noexcept {
