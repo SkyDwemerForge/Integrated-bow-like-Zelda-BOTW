@@ -1,4 +1,4 @@
-#include "HiddenItemsPatch.h"
+#include "Patchs/HiddenItemsPatch.h"
 
 #include <fmt/format.h>
 
@@ -10,7 +10,8 @@
 #include <string>
 #include <string_view>
 
-#include "../PCH.h"
+#include "Config/ConfigPath.h"
+#include "PCH.h"
 
 namespace {
     bool g_enabled = false;             // NOSONAR

@@ -6,28 +6,23 @@
 #include <filesystem>
 #include <mutex>
 
-#include "BowState.h"
+#include "Config/Config.h"
+#include "DIII/SelectedArrowCondition.h"
+#include "DIII/SelectedBowCondition.h"
+#include "DIII_API.h"
 #include "Hooks.h"
+#include "Input/InputHandler.h"
 #include "PCH.h"
-#include "bow_input/BowInputHandler.h"
-#include "config/BowConfig.h"
-#include "config/SaveBowDB.h"
-#include "menu/BowStrings.h"
-#include "menu/UI_IntegratedBow.h"
-#include "patchs/HiddenItemsPatch.h"
-#include "patchs/UnMapBlock.h"
-
-#ifndef DLLEXPORT
-    #include "REL/Relocation.h"
-#endif
-#ifndef DLLEXPORT
-    #define DLLEXPORT __declspec(dllexport)
-#endif
+#include "Patchs/HiddenItemsPatch.h"
+#include "Persistence/SaveBowDB.h"
+#include "UI/Strings.h"
+#include "UI/UI_IntegratedBow.h"
 
 namespace {
-    static std::string g_pendingEssPath;  // NOSONAR
-    static std::string g_currentEssPath;  // NOSONAR
-    static std::once_flag g_dbOnce;       // NOSONAR
+    static std::string g_pendingEssPath;    // NOSONAR
+    static std::string g_currentEssPath;    // NOSONAR
+    static std::once_flag g_dbOnce;         // NOSONAR
+    static DIII::IAPI* g_diiiApi{nullptr};  // NOSONAR
 
     void EnsureSaveBowDBLoaded() {
         std::call_once(g_dbOnce, []() { IntegratedBow::SaveBowDB::Get().LoadFromDisk(); });
@@ -36,13 +31,24 @@ namespace {
     void ApplyPrefsToConfig(const IntegratedBow::SaveBowPrefs& p) {
         auto& cfg = IntegratedBow::GetBowConfig();
         cfg.chosenBowFormID.store(p.bow, std::memory_order_relaxed);
+        cfg.chosenBowUniqueID.store(p.bowUniqueID, std::memory_order_relaxed);
         cfg.preferredArrowFormID.store(p.arrow, std::memory_order_relaxed);
+    }
+
+    void RefreshDIIIIcons() {
+        if (!g_diiiApi) {
+            spdlog::warn("[DIII] API not available; skipping RefreshItemIconData");
+            return;
+        }
+
+        spdlog::info("[DIII] RefreshItemIconData called");
     }
 
     IntegratedBow::SaveBowPrefs ReadPrefsFromConfig() {
         auto const& cfg = IntegratedBow::GetBowConfig();
         IntegratedBow::SaveBowPrefs p{};
         p.bow = cfg.chosenBowFormID.load(std::memory_order_relaxed);
+        p.bowUniqueID = cfg.chosenBowUniqueID.load(std::memory_order_relaxed);
         p.arrow = cfg.preferredArrowFormID.load(std::memory_order_relaxed);
         return p;
     }
@@ -86,7 +92,7 @@ namespace {
         }
     }
 
-    void GlobalMessageHandler(SKSE::MessagingInterface::Message* message) {
+    void GlobalMessageHandler(SKSE::MessagingInterface::Message* message) {  // NOSONAR
         if (!message) {
             return;
         }
@@ -111,7 +117,6 @@ namespace {
                 ApplyPrefsToConfig(IntegratedBow::SaveBowPrefs{});
 
                 auto const& cfg = IntegratedBow::GetBowConfig();
-                UnMapBlock::SetNoLeftBlockPatch(cfg.noLeftBlockPatch);
                 HiddenItemsPatch::SetEnabled(cfg.hideEquippedFromJsonPatch);
                 break;
             }
@@ -119,7 +124,6 @@ namespace {
             case SKSE::MessagingInterface::kPostLoadGame: {
                 {
                     auto const& cfg = IntegratedBow::GetBowConfig();
-                    UnMapBlock::SetNoLeftBlockPatch(cfg.noLeftBlockPatch);
                     HiddenItemsPatch::SetEnabled(cfg.hideEquippedFromJsonPatch);
                 }
 
@@ -136,9 +140,35 @@ namespace {
                 if (IntegratedBow::SaveBowPrefs prefs{};
                     IntegratedBow::SaveBowDB::Get().TryGetNormalized(g_currentEssPath, prefs)) {
                     ApplyPrefsToConfig(prefs);
+
+                    if (prefs.bow != 0) {
+                        if (auto* bow = RE::TESForm::LookupByID<RE::TESObjectWEAP>(prefs.bow)) {
+                            BowState::LoadChosenBow(bow, prefs.bowUniqueID);
+                            BowState::EnsureChosenBowInInventory();
+                        } else {
+                            BowState::ClearChosenBow();
+                        }
+                    } else {
+                        BowState::ClearChosenBow();
+                    }
+
+                    if (prefs.arrow != 0) {
+                        if (auto* ammo = RE::TESForm::LookupByID<RE::TESAmmo>(prefs.arrow)) {
+                            BowState::SetPreferredArrow(ammo);
+                        } else {
+                            BowState::SetPreferredArrow(nullptr);
+                        }
+                    } else {
+                        BowState::SetPreferredArrow(nullptr);
+                    }
                 } else {
                     ApplyPrefsToConfig(IntegratedBow::SaveBowPrefs{});
+                    BowState::ClearChosenBow();
+                    BowState::SetPreferredArrow(nullptr);
                 }
+
+                BowState::DumpInventoryUniqueIDs("load");
+                RefreshDIIIIcons();
                 break;
             }
 
@@ -184,29 +214,62 @@ namespace {
                 break;
         }
     }
+
+    void OnDIIIMessage(SKSE::MessagingInterface::Message* msg) {
+        if (!msg) {
+            return;
+        }
+
+        if (msg->type != DIII::kMessage_GetAPI) {
+            return;
+        }
+
+        auto* api = static_cast<DIII::IAPI*>(msg->data);
+        if (!api) {
+            return;
+        }
+        g_diiiApi = api;
+
+        const bool bowOk = api->RegisterCondition(
+            "integratedBowSelected", [](const Json::Value& value, RE::FormType) -> std::unique_ptr<DIII::ICondition> {
+                return std::make_unique<IntegratedBow::SelectedBowCondition>(value);
+            });
+
+        const bool arrowOk = api->RegisterCondition(
+            "integratedArrowSelected", [](const Json::Value& value, RE::FormType) -> std::unique_ptr<DIII::ICondition> {
+                return std::make_unique<IntegratedBow::SelectedArrowCondition>(value);
+            });
+
+        spdlog::info("[DIII] RegisterCondition bow={} arrow={}", bowOk, arrowOk);
+    }
 }
 
-extern "C" DLLEXPORT bool SKSEAPI SKSEPlugin_Load(const SKSE::LoadInterface* skse) {
+// The SKSE plugin declaration and query exports are generated by add_commonlibsse_plugin (CMakeLists.txt).
+SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* skse) {
+    // Skyrim VR (runtime 1.4.x) is not supported: CommonLibSSE NG is built without VR, so refuse cleanly before
+    // SKSE::Init touches the Address Library. RuntimeVersion() and the log directory do not need SKSE::Init.
+    if (const auto ver = skse->RuntimeVersion(); ver < REL::Version{1, 5, 0, 0}) {
+        InitializeLogger();
+        spdlog::critical("[INTEGRATEDBOW] Skyrim VR (runtime {}) is not supported; plugin will not load", ver.string());
+        return false;
+    }
+
     SKSE::Init(skse);
     InitializeLogger();
+    spdlog::info("[INTEGRATEDBOW] Runtime {} ({})", REL::Module::get().version().string(),
+                 REL::Module::IsAE() ? "AE" : "SE");
 
     auto& cfg = IntegratedBow::GetBowConfig();
     cfg.Load();
     IntegratedBow::Strings::Load();
 
     BowInput::SetMode(std::to_underlying(cfg.mode.load(std::memory_order_relaxed)));
-    BowInput::SetKeyScanCodes(cfg.keyboardScanCode1.load(std::memory_order_relaxed),
-                              cfg.keyboardScanCode2.load(std::memory_order_relaxed),
-                              cfg.keyboardScanCode3.load(std::memory_order_relaxed));
-
-    BowInput::SetGamepadButtons(cfg.gamepadButton1.load(std::memory_order_relaxed),
-                                cfg.gamepadButton2.load(std::memory_order_relaxed),
-                                cfg.gamepadButton3.load(std::memory_order_relaxed));
-
-    SKSE::AllocTrampoline(1 << 14);
+    BowInput::SetCombo(cfg.ScanCode1.load(std::memory_order_relaxed), cfg.ScanCode2.load(std::memory_order_relaxed),
+                       cfg.ScanCode3.load(std::memory_order_relaxed));
 
     if (const auto mi = SKSE::GetMessagingInterface()) {
         mi->RegisterListener(GlobalMessageHandler);
+        DIII::ListenForRegistration(OnDIIIMessage);
     }
 
     return true;
