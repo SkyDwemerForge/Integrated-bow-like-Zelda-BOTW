@@ -19,9 +19,8 @@
 
 using namespace std::literals;
 
-#define DEBUG
-
-#ifdef DEBUG
+// INTEGRATEDBOW_DEBUG is defined by CMake for the debug build only (CMakeLists.txt).
+#ifdef INTEGRATEDBOW_DEBUG
     #define BOW_DEBUG_LOG(...) spdlog::info(__VA_ARGS__)
 #else
     #define BOW_DEBUG_LOG(...) ((void)0)

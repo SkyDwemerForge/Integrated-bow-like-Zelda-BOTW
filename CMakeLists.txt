@@ -45,6 +45,10 @@ target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 
 target_precompile_headers(${PROJECT_NAME} PRIVATE include/PCH.h)
 
+# INTEGRATEDBOW_DEBUG enables the verbose BOW_DEBUG_LOG output (include/PCH.h): only in the debug build.
+# Not named DEBUG: CommonLibSSE NG declares REX::DEBUG, which a DEBUG macro would break.
+target_compile_definitions(${PROJECT_NAME} PRIVATE $<$<CONFIG:Debug>:INTEGRATEDBOW_DEBUG>)
+
 include(cmake/detours.cmake)
 
 if(DEFINED OUTPUT_FOLDER)

@@ -17,7 +17,7 @@ namespace BowState {
         constexpr std::size_t kTagLen = 9;
 
         void TrimTrailingSpaces(std::string& s) {
-#ifdef DEBUG
+#ifdef INTEGRATEDBOW_DEBUG
             const auto before = s.size();
 #endif
             while (!s.empty() && s.back() == ' ') {
