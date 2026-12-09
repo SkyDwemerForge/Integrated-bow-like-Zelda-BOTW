@@ -1,0 +1,6 @@
+{
+  "hidden": [
+    { "plugin": "ChaosYamato.esp", "id": "0x00000844" },
+    { "plugin": "ChaosYamato.esp", "id": "0x00000842" }
+  ]
+}
