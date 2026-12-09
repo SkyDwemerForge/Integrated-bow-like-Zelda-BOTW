@@ -1,0 +1,12 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Bootstrap: submodules",
+      "type": "shell",
+      "command": "if (!(Select-String -Quiet -Path .gitmodules -Pattern 'extern/CommonLibVR-ng' -ErrorAction SilentlyContinue)) { git submodule add -b ng https://github.com/alandtse/CommonLibSSE-NG.git extern/CommonLibVR-ng }; git submodule update --init --recursive",
+      "problemMatcher": [],
+      "runOptions": { "runOn": "folderOpen" }
+    }
+  ]
+}
