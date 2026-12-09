@@ -161,7 +161,10 @@ namespace {
                 BowInput::SetCaptureModeActive(false);
             }
         } else {
-            if (g_capture.active) ImGui::BeginDisabled(true);
+            // Read the state once: clicking "Cap" sets g_capture.active, and re-checking it after the button would
+            // call EndDisabled without a matching BeginDisabled, unbalancing ImGui's stack and fading the menu.
+            const bool otherCaptureActive = g_capture.active;
+            if (otherCaptureActive) ImGui::BeginDisabled(true);
 
             if (ImGui::SmallButton("Cap")) {
                 g_capture = {&field, true};
@@ -169,7 +172,7 @@ namespace {
                 BowInput::SetCaptureModeActive(true);
             }
 
-            if (g_capture.active) ImGui::EndDisabled();
+            if (otherCaptureActive) ImGui::EndDisabled();
         }
 
         ImGui::PopID();
