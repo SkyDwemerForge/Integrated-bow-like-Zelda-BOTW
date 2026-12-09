@@ -76,6 +76,7 @@ namespace BowState {
             const bool queue = false;
             const bool force = !isArmor;
             const bool applyNow = isArmor;
+            LogEquipCall("restore", true, item.base, item.extra);
             equipMgr->EquipObject(actor, item.base, item.extra, 1, nullptr, queue, force, true, applyNow);
         }
         st.prevExtraEquipped.clear();
@@ -106,6 +107,7 @@ namespace BowState {
                 if (!worn && !wornLeft) continue;
                 ExtraEquippedItem item{armor->As<RE::TESBoundObject>(), extra};
                 if (ContainsPrevExtraEquipped(item)) continue;
+                LogEquipCall("enter", false, item.base, item.extra);
                 equipMgr->UnequipObject(player, item.base, item.extra, 1, nullptr, true, true, true, false, nullptr);
                 AppendPrevExtraEquipped(item);
             }
@@ -147,6 +149,7 @@ namespace BowState {
                 else
                     rightExtra = FindAnyInstanceExtraForBase(rightBase);
             }
+            LogEquipCall("restore", true, rightBase, rightExtra);
             equipMgr->EquipObject(player, rightBase, rightExtra, 1, nullptr, rightExtra == nullptr, false, true, false);
         }
 
@@ -166,16 +169,21 @@ namespace BowState {
                 else
                     leftExtra = FindAnyInstanceExtraForBase(leftBase);
             }
+            LogEquipCall("restore", true, leftBase, leftExtra);
             equipMgr->EquipObject(player, leftBase, leftExtra, 1, nullptr, leftExtra == nullptr, false, true, false);
         }
 
-        if (!rightBase && !leftBase && st.chosenBow.base)
+        if (!rightBase && !leftBase && st.chosenBow.base) {
+            LogEquipCall("restore", false, st.chosenBow.base, st.chosenBow.extra);
             equipMgr->UnequipObject(player, st.chosenBow.base, st.chosenBow.extra, 1, nullptr, true, true, true, false,
                                     nullptr);
+        }
 
         if (auto* prevAmmo = st.prevAmmo) {
+            LogEquipCall("restore", true, prevAmmo, nullptr);
             equipMgr->EquipObject(player, prevAmmo, nullptr, 1, nullptr, true, false, true, false);
         } else if (auto* preferred = GetPreferredArrow()) {
+            LogEquipCall("restore", false, preferred, nullptr);
             equipMgr->UnequipObject(player, preferred, nullptr, 1, nullptr, true, true, true, false, nullptr);
         }
 

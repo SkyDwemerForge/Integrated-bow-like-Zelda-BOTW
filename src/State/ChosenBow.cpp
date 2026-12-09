@@ -1,8 +1,12 @@
 #include "State/ChosenBow.h"
 
+#include <algorithm>
 #include <cstring>
+#include <map>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "Config/Config.h"
 #include "PCH.h"
@@ -322,83 +326,138 @@ namespace BowState {
             return uid;
         }
 
-        std::uint16_t ComputeNextUniqueID(RE::TESBoundObject const* base) {
-            BOW_DEBUG_LOG("[ChosenBow] ComputeNextUniqueID begin base={}", static_cast<const void*>(base));
+        // The game numbers item-unique-ID marks with one counter per inventory, and resolves an inventory item's
+        // script (OnEquipped, OnUnequipped...) from that number. A mark that repeats another item's number makes
+        // the game deliver this bow's events to that item's script (e.g. Perk Point Book's "Ancient Text").
+        // Calls a_fn(object, extra, mark) for every ExtraDataList with an item-unique-ID mark in the player's
+        // inventory; stops early when a_fn returns true.
+        template <class Fn>
+        void ForEachInventoryMark(Fn&& a_fn) {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto const* changes = player ? player->GetInventoryChanges() : nullptr;
+            if (!changes || !changes->entryList) return;
 
-            if (!base) {
-                BOW_DEBUG_LOG("[ChosenBow] ComputeNextUniqueID base null, returning 1");
-                return 1;
+            for (auto* entry : *changes->entryList) {
+                if (!entry || !entry->object || !entry->extraLists) continue;
+                const bool stop = std::ranges::any_of(*entry->extraLists, [&](RE::ExtraDataList* extra) {
+                    auto const* xid = extra ? extra->GetByType<RE::ExtraUniqueID>() : nullptr;
+                    return xid && a_fn(entry->object, extra, xid);
+                });
+                if (stop) return;
             }
+        }
 
-            auto* entry = FindLiveInventoryEntryForBase(base);
-            if (!entry) {
-                BOW_DEBUG_LOG("[ChosenBow] ComputeNextUniqueID no live entry, returning 1");
-                return 1;
-            }
+        bool IsUniqueIDUsedElsewhere(std::uint16_t uid, RE::ExtraDataList const* self) {
+            bool used = false;
+            ForEachInventoryMark([&](RE::TESBoundObject*, RE::ExtraDataList const* extra, RE::ExtraUniqueID const* xid) {
+                used = extra != self && xid->uniqueID == uid;
+                return used;
+            });
+            return used;
+        }
 
-            std::uint16_t maxID = 0;
-
-            BOW_DEBUG_LOG("[ChosenBow] ComputeNextUniqueID live entry={} extraLists={}", static_cast<void*>(entry),
-                          static_cast<const void*>(entry->extraLists));
-
-            if (entry->extraLists) {
-                for (auto* extra : *entry->extraLists) {
-                    if (!extra) {
-                        continue;
-                    }
-
-                    if (auto* xid = GetExtraUniqueID(extra)) {
-                        BOW_DEBUG_LOG("[ChosenBow] ComputeNextUniqueID found uid={} on extra={}", xid->uniqueID,
-                                      static_cast<void*>(extra));
-                        if (xid->uniqueID > maxID) {
-                            maxID = xid->uniqueID;
-                        }
-                    }
-                }
-            }
-
-            if (maxID == std::numeric_limits<std::uint16_t>::max()) {
-                BOW_DEBUG_LOG("[ChosenBow] ComputeNextUniqueID saturated maxID={}", maxID);
-                return maxID;
-            }
-
-            BOW_DEBUG_LOG("[ChosenBow] ComputeNextUniqueID next={}", static_cast<std::uint16_t>(maxID + 1));
-            return static_cast<std::uint16_t>(maxID + 1);
+        // Owner 0 only comes from older versions of this mod, which also picked the number without the game's
+        // counter: such a mark is replaced even when it does not collide yet.
+        const char* InvalidUniqueIDReason(RE::ExtraDataList const* extra, RE::ExtraUniqueID const* xid) {
+            if (xid->baseID == 0) return "owner0";
+            if (IsUniqueIDUsedElsewhere(xid->uniqueID, extra)) return "duplicate";
+            return nullptr;
         }
 
         RE::ExtraUniqueID* EnsureExtraUniqueID(RE::TESBoundObject const* base, RE::ExtraDataList* extra) {
-            BOW_DEBUG_LOG("[ChosenBow] EnsureExtraUniqueID begin base={} extra={}", static_cast<const void*>(base),
-                          static_cast<void*>(extra));
-
             if (!base || !extra) {
                 BOW_DEBUG_LOG("[ChosenBow] EnsureExtraUniqueID early return: base or extra null");
                 return nullptr;
             }
 
-            if (auto* existing = GetExtraUniqueID(extra)) {
-                BOW_DEBUG_LOG("[ChosenBow] EnsureExtraUniqueID reusing existing uid={}", existing->uniqueID);
+            auto* existing = GetExtraUniqueID(extra);
+            const char* invalidReason = existing ? InvalidUniqueIDReason(extra, existing) : nullptr;
+
+            if (existing && !invalidReason) {
+                BOW_DEBUG_LOG("[UniqueID] chosen bow form={:08X} action=reused owner={:08X} uid={}",
+                              base->GetFormID(), existing->baseID, existing->uniqueID);
                 return existing;
             }
 
-            const auto nextID = ComputeNextUniqueID(base);
-            BOW_DEBUG_LOG("[ChosenBow] EnsureExtraUniqueID computed nextID={}", nextID);
-
-            auto* uid = RE::BSExtraData::Create<RE::ExtraUniqueID>();
-            if (!uid) {
-                BOW_DEBUG_LOG("[ChosenBow] EnsureExtraUniqueID failed to allocate ExtraUniqueID");
-                return nullptr;
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* changes = player ? player->GetInventoryChanges() : nullptr;
+            if (!changes) {
+                // No inventory to number against: keep what there is and retry on the next resolution.
+                BOW_DEBUG_LOG("[UniqueID] chosen bow form={:08X} no inventory changes, mark not created",
+                              base->GetFormID());
+                return existing;
             }
 
-            uid->next = nullptr;
-            uid->uniqueID = nextID;
+            // Same owner and counter the game uses for the marks it creates in the player's inventory.
+            const RE::FormID owner = player->GetFormID();
+            const std::uint16_t newID = changes->GetNextUniqueID();
 
+            if (existing) {
+                // Rewritten in place: the ExtraDataList, which identifies the chosen copy (and DIII's
+                // condition), stays the same.
+                [[maybe_unused]] const auto oldOwner = existing->baseID;
+                [[maybe_unused]] const auto oldID = existing->uniqueID;
+                existing->baseID = owner;
+                existing->uniqueID = newID;
+                BOW_DEBUG_LOG(
+                    "[UniqueID] chosen bow form={:08X} action=repaired owner={:08X} uid={} old_owner={:08X} "
+                    "old_uid={} reason={}",
+                    base->GetFormID(), owner, newID, oldOwner, oldID, invalidReason);
+                return existing;
+            }
+
+            auto* uid = new RE::ExtraUniqueID(owner, newID);
             extra->Add(uid);
-
-            BOW_DEBUG_LOG("[ChosenBow] EnsureExtraUniqueID added uid={} to extra={}", uid->uniqueID,
-                          static_cast<void*>(extra));
-
+            BOW_DEBUG_LOG("[UniqueID] chosen bow form={:08X} action=created owner={:08X} uid={}", base->GetFormID(),
+                          owner, newID);
             return uid;
         }
+
+        // The chosen copy's mark number after creating, reusing or repairing it; 0 when it cannot be marked yet.
+        std::uint16_t ResolveUniqueID(RE::TESBoundObject const* base, RE::ExtraDataList* extra) {
+            auto const* xid = EnsureExtraUniqueID(base, extra);
+            return xid ? xid->uniqueID : 0;
+        }
+    }
+
+    void DumpInventoryUniqueIDs([[maybe_unused]] std::string_view reason) {
+#ifdef INTEGRATEDBOW_DEBUG
+        struct Mark {
+            RE::TESBoundObject* object;
+            RE::ExtraDataList* extra;
+            RE::FormID owner;
+            std::uint16_t uid;
+        };
+        std::vector<Mark> marks;
+        ForEachInventoryMark([&](RE::TESBoundObject* object, RE::ExtraDataList* extra, RE::ExtraUniqueID const* xid) {
+            marks.push_back({object, extra, xid->baseID, xid->uniqueID});
+            return false;
+        });
+
+        // The game's counter is per inventory: a number used twice collides whatever the owners are.
+        std::map<std::uint16_t, int> seen;
+        for (auto const& m : marks) ++seen[m.uid];
+        const auto duplicates = std::ranges::count_if(seen, [](auto const& kv) { return kv.second > 1; });
+
+        BOW_DEBUG_LOG("[UniqueID] dump begin reason={} count={}", reason, marks.size());
+        for (auto const& m : marks) {
+            const char* name = m.extra->GetDisplayName(m.object);
+            BOW_DEBUG_LOG("[UniqueID] item form={:08X} name='{}' owner={:08X} uid={}", m.object->GetFormID(),
+                          name ? name : "", m.owner, m.uid);
+        }
+        BOW_DEBUG_LOG("[UniqueID] dump end duplicates={}", duplicates);
+#endif
+    }
+
+    void LogEquipCall([[maybe_unused]] std::string_view phase, [[maybe_unused]] bool equip,
+                      [[maybe_unused]] RE::TESBoundObject const* object,
+                      [[maybe_unused]] RE::ExtraDataList* extra) {
+#ifdef INTEGRATEDBOW_DEBUG
+        if (!object) return;
+        auto const* xid = extra ? extra->GetByType<RE::ExtraUniqueID>() : nullptr;
+        BOW_DEBUG_LOG("[Equip] {} {} form={:08X} name='{}' extra={} uid={}", phase, equip ? "equip" : "unequip",
+                      object->GetFormID(), object->GetName(), static_cast<void*>(extra), xid ? xid->uniqueID : 0);
+#endif
     }
 
     RE::ExtraDataList* FindAnyInstanceExtraForBase(RE::TESBoundObject const* base) {
@@ -575,16 +634,7 @@ namespace BowState {
                           static_cast<void*>(st.chosenBow.extra));
         }
 
-        std::uint16_t resolvedUniqueID = 0;
-        if (st.chosenBow.base && st.chosenBow.extra) {
-            if (auto const* xid = GetExtraUniqueID(st.chosenBow.extra)) {
-                resolvedUniqueID = xid->uniqueID;
-                BOW_DEBUG_LOG("[ChosenBow] LoadChosenBow existing uniqueID={}", resolvedUniqueID);
-            } else if (auto const* xidd = EnsureExtraUniqueID(st.chosenBow.base, st.chosenBow.extra)) {
-                resolvedUniqueID = xidd->uniqueID;
-                BOW_DEBUG_LOG("[ChosenBow] LoadChosenBow ensured uniqueID={}", resolvedUniqueID);
-            }
-        }
+        const std::uint16_t resolvedUniqueID = ResolveUniqueID(st.chosenBow.base, st.chosenBow.extra);
 
         cfg.chosenBowFormID.store(bow->GetFormID(), std::memory_order_relaxed);
         cfg.chosenBowUniqueID.store(resolvedUniqueID, std::memory_order_relaxed);
@@ -724,6 +774,12 @@ namespace BowState {
                       anyFound, static_cast<void*>(foundAnyExtra), static_cast<const void*>(foundExact));
 
         if (foundExact) {
+            // Also repairs a mark left by an older version of the mod (see EnsureExtraUniqueID).
+            if (const auto uniqueID = ResolveUniqueID(st.chosenBow.base, st.chosenBow.extra);
+                uniqueID != 0 && uniqueID != cfg.chosenBowUniqueID.load(std::memory_order_relaxed)) {
+                cfg.chosenBowUniqueID.store(uniqueID, std::memory_order_relaxed);
+                cfg.Save();
+            }
             BOW_DEBUG_LOG("[ChosenBow] EnsureChosenBowInInventory returning true via foundExact");
             return true;
         }
@@ -731,12 +787,7 @@ namespace BowState {
         if (foundAnyExtra) {
             st.chosenBow.extra = foundAnyExtra;
 
-            std::uint16_t uniqueID = 0;
-            if (auto const* xid = GetExtraUniqueID(foundAnyExtra)) {
-                uniqueID = xid->uniqueID;
-            } else if (auto const* xidd = EnsureExtraUniqueID(st.chosenBow.base, foundAnyExtra)) {
-                uniqueID = xidd->uniqueID;
-            }
+            const std::uint16_t uniqueID = ResolveUniqueID(st.chosenBow.base, foundAnyExtra);
 
             const auto formID = st.chosenBow.base->As<RE::TESObjectWEAP>()
                                     ? st.chosenBow.base->As<RE::TESObjectWEAP>()->GetFormID()
@@ -761,13 +812,7 @@ namespace BowState {
             BOW_DEBUG_LOG("[ChosenBow] EnsureChosenBowInInventory EnsureInstanceExtraForBase returned extra={}",
                           static_cast<void*>(st.chosenBow.extra));
 
-            std::uint16_t uniqueID = 0;
-            if (st.chosenBow.base && st.chosenBow.extra) {
-                if (auto const* xid = EnsureExtraUniqueID(st.chosenBow.base, st.chosenBow.extra)) {
-                    uniqueID = xid->uniqueID;
-                }
-                BOW_DEBUG_LOG("[ChosenBow] EnsureChosenBowInInventory EnsureExtraUniqueID returned uid={}", uniqueID);
-            }
+            const std::uint16_t uniqueID = ResolveUniqueID(st.chosenBow.base, st.chosenBow.extra);
 
             if (auto const* bow = st.chosenBow.base->As<RE::TESObjectWEAP>()) {
                 BOW_DEBUG_LOG("[ChosenBow] EnsureChosenBowInInventory saving bow formID={:08X}, uniqueID={}",
@@ -834,13 +879,7 @@ namespace BowState {
                           static_cast<void*>(st.chosenBow.extra));
         }
 
-        std::uint16_t chosenUniqueID = 0;
-        if (st.chosenBow.base && st.chosenBow.extra) {
-            if (auto const* uid = EnsureExtraUniqueID(st.chosenBow.base, st.chosenBow.extra)) {
-                chosenUniqueID = uid->uniqueID;
-            }
-            BOW_DEBUG_LOG("[ChosenBow] SetChosenBow EnsureExtraUniqueID returned uid={}", chosenUniqueID);
-        }
+        const std::uint16_t chosenUniqueID = ResolveUniqueID(st.chosenBow.base, st.chosenBow.extra);
 
         const auto formID = bow ? bow->GetFormID() : 0u;
         BOW_DEBUG_LOG("[ChosenBow] SetChosenBow saving chosenBowFormID={:08X}", formID);

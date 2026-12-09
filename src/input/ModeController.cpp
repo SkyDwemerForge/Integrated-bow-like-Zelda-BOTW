@@ -452,6 +452,8 @@ namespace BowInput {
 
         if (!player || !equipMgr) return;
 
+        BowState::DumpInventoryUniqueIDs("enter");
+
         BowState::SetPrevAmmo(player->GetCurrentAmmo());
 
         std::vector<BowState::ExtraEquippedItem> wornBefore;
@@ -478,6 +480,7 @@ namespace BowInput {
             IntegratedBow::SkipEquipController::EnableAndArmDisable(player, kDisableSkipEquipDelayMs);
         }
 
+        BowState::LogEquipCall("enter", true, bow, bowExtra);
         equipMgr->EquipObject(player, bow, bowExtra, 1, nullptr, true, false, true, false);
 
         st.isUsingBow = true;
@@ -494,6 +497,7 @@ namespace BowInput {
         if (auto* preferred = BowState::GetPreferredArrow()) {
             auto inv = player->GetInventory([preferred](RE::TESBoundObject const& obj) { return &obj == preferred; });
             if (!inv.empty()) {
+                BowState::LogEquipCall("enter", true, preferred, nullptr);
                 equipMgr->EquipObject(player, preferred, nullptr, 1, nullptr, true, false, true, false);
             }
         }

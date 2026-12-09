@@ -167,6 +167,7 @@ namespace {
                     BowState::SetPreferredArrow(nullptr);
                 }
 
+                BowState::DumpInventoryUniqueIDs("load");
                 RefreshDIIIIcons();
                 break;
             }
