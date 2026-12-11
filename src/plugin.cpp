@@ -16,6 +16,9 @@
 #include "PCH.h"
 #include "Patchs/HiddenItemsPatch.h"
 #include "Persistence/SaveBowDB.h"
+#include "State/BowSets.h"
+#include "State/ChosenBow.h"
+#include "State/SessionState.h"
 #include "State/LastEquipped.h"
 #include "UI/HudIcons.h"
 #include "UI/HudRender.h"
@@ -41,6 +44,15 @@ namespace {
         cfg.preferredArrowFormID.store(p.arrow, std::memory_order_relaxed);
     }
 
+    // Spec 007: no sets (new game, or a save with no entry): every set empty and the mirror empty.
+    void ResetSetsAndMirror() {
+        BowState::BowSets::Reset();
+        ApplyPrefsToConfig(IntegratedBow::SaveBowPrefs{});
+        BowState::Get().chosenBow = {};  // pointers of the previous session: never touched
+        BowState::ClearChosenBow();
+        BowState::SetPreferredArrow(nullptr);
+    }
+
     void RefreshDIIIIcons() {
         if (!g_diiiApi) {
             spdlog::warn("[DIII] API not available; skipping RefreshItemIconData");
@@ -48,15 +60,6 @@ namespace {
         }
 
         spdlog::info("[DIII] RefreshItemIconData called");
-    }
-
-    IntegratedBow::SaveBowPrefs ReadPrefsFromConfig() {
-        auto const& cfg = IntegratedBow::GetBowConfig();
-        IntegratedBow::SaveBowPrefs p{};
-        p.bow = cfg.chosenBowFormID.load(std::memory_order_relaxed);
-        p.bowUniqueID = cfg.chosenBowUniqueID.load(std::memory_order_relaxed);
-        p.arrow = cfg.preferredArrowFormID.load(std::memory_order_relaxed);
-        return p;
     }
 
     std::string ExtractKey(std::string s) {
@@ -127,6 +130,7 @@ namespace {
                 g_pendingEssPath.clear();
                 g_currentEssPath.clear();
 
+                BowState::BowSets::Reset();
                 ApplyPrefsToConfig(IntegratedBow::SaveBowPrefs{});
 
                 auto const& cfg = IntegratedBow::GetBowConfig();
@@ -152,32 +156,16 @@ namespace {
 
                 if (IntegratedBow::SaveBowPrefs prefs{};
                     IntegratedBow::SaveBowDB::Get().TryGetNormalized(g_currentEssPath, prefs)) {
+                    // Spec 007 (FR-004, FR-008, research R3): the sets of the save, then the mirror from the active
+                    // set. A save of the previous version has no sets: its pair becomes set 1. A bow whose form no
+                    // longer exists stays in its set; only the mirror is empty.
+                    if (!prefs.hasSets) {
+                        spdlog::info("[Sets] save without sets: old pair moved to set 1");
+                    }
                     ApplyPrefsToConfig(prefs);
-
-                    if (prefs.bow != 0) {
-                        if (auto* bow = RE::TESForm::LookupByID<RE::TESObjectWEAP>(prefs.bow)) {
-                            BowState::LoadChosenBow(bow, prefs.bowUniqueID);
-                            BowState::EnsureChosenBowInInventory();
-                        } else {
-                            BowState::ClearChosenBow();
-                        }
-                    } else {
-                        BowState::ClearChosenBow();
-                    }
-
-                    if (prefs.arrow != 0) {
-                        if (auto* ammo = RE::TESForm::LookupByID<RE::TESAmmo>(prefs.arrow)) {
-                            BowState::SetPreferredArrow(ammo);
-                        } else {
-                            BowState::SetPreferredArrow(nullptr);
-                        }
-                    } else {
-                        BowState::SetPreferredArrow(nullptr);
-                    }
+                    BowState::BowSets::LoadFromPrefs(prefs);
                 } else {
-                    ApplyPrefsToConfig(IntegratedBow::SaveBowPrefs{});
-                    BowState::ClearChosenBow();
-                    BowState::SetPreferredArrow(nullptr);
+                    ResetSetsAndMirror();
                 }
 
                 BowState::DumpInventoryUniqueIDs("load");
@@ -196,7 +184,8 @@ namespace {
                     break;
                 }
 
-                const auto prefs = ReadPrefsFromConfig();
+                // Spec 007: the 8 sets and the active one; the top-level pair is the active set (research R3).
+                const auto prefs = BowState::BowSets::ToPrefs();
                 IntegratedBow::SaveBowDB::Get().Upsert(key, prefs);
                 IntegratedBow::SaveBowDB::Get().SaveToDisk();
                 break;

@@ -1,5 +1,6 @@
 #include "UI/UI_IntegratedBow.h"
 
+#include <algorithm>
 #include <array>
 
 #include "Config/Config.h"
@@ -129,6 +130,28 @@ namespace {
         }
     }
 
+    // Spec 007 (FR-002, contract savebows-json.md "Aba General"): how many sets the popup and the wheel show. The tab
+    // only writes the number; the main thread applies it (research R4).
+    void DrawSetCountSection(IntegratedBow::BowConfig& cfg, bool& dirty) {
+        int count = cfg.setCount.load(std::memory_order_relaxed);
+        ImGui::SetNextItemWidth(150.0f);
+        if (ImGui::InputInt(IntegratedBow::Strings::Get("General_SetCount_Label", "Number of sets").c_str(), &count, 1,
+                            1)) {
+            count = std::clamp(count, IntegratedBow::kMinSets, IntegratedBow::kMaxSets);
+            if (count != cfg.setCount.load(std::memory_order_relaxed)) {
+                cfg.setCount.store(count, std::memory_order_relaxed);
+                dirty = true;
+            }
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", IntegratedBow::Strings::Get(
+                                        "General_SetCount_Tip",
+                                        "How many bow and arrow sets the inventory popup and the wheel show (1 to 8). "
+                                        "Sets beyond this number are kept and come back if you raise it.")
+                                        .c_str());
+        }
+    }
+
     // One combo field (spec 006, FR-022a): a typed value goes through the device check; "Cap" captures an input of
     // the field's device only.
     void DrawInputWithCapture(std::atomic<int>& field, BowInput::CaptureDevice dev, bool& dirty) {
@@ -240,6 +263,12 @@ namespace {
         ImGui::Spacing();
 
         DrawAutoDrawAndDelaySection(cfg, dirty);
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        DrawSetCountSection(cfg, dirty);
     }
 
     void DrawControlsTab(IntegratedBow::BowConfig& cfg, bool& dirty) { DrawHotkeysSection(cfg, dirty); }

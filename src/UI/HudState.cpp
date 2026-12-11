@@ -4,11 +4,13 @@
 #include <chrono>
 #include <string>
 #include <system_error>
+#include <unordered_map>
 
 #include "Config/Config.h"
 #include "Input/HotkeyCombo.h"
 #include "Input/InputHandler.h"
 #include "PCH.h"
+#include "State/BowSets.h"
 #include "State/ChosenBow.h"
 #include "State/SessionState.h"
 #include "UI/HudIcons.h"
@@ -28,6 +30,13 @@ namespace IntegratedBow::Hud::State {
         std::atomic<std::int64_t> g_previewAtMs{0};     // NOSONAR
         std::atomic_bool g_countDirty{true};            // NOSONAR
         std::atomic<std::uint32_t> g_watchedAmmo{0};    // NOSONAR
+        // Spec 007: the active bow's availability (Edge Case "bow of a set left the inventory").
+        std::atomic_bool g_bowDirty{true};              // NOSONAR
+        std::atomic<std::uint32_t> g_watchedBow{0};     // NOSONAR
+        std::uint32_t g_availBowID = 0;                 // NOSONAR
+        std::uint16_t g_availBowUID = 0;                // NOSONAR
+        bool g_bowAvailable = false;                    // NOSONAR
+        std::chrono::steady_clock::time_point g_bowAt{};  // NOSONAR
 
         // Last resolved items, so icon files are looked up only when the bow or the arrow changes.
         std::uint32_t g_lastBowID = 0;      // NOSONAR
@@ -56,6 +65,10 @@ namespace IntegratedBow::Hud::State {
                 const auto watched = g_watchedAmmo.load(std::memory_order_relaxed);
                 if (touchesPlayer && watched != 0 && a_event->baseObj == watched) {
                     g_countDirty.store(true, std::memory_order_relaxed);
+                }
+                const auto watchedBow = g_watchedBow.load(std::memory_order_relaxed);
+                if (touchesPlayer && watchedBow != 0 && a_event->baseObj == watchedBow) {
+                    g_bowDirty.store(true, std::memory_order_relaxed);
                 }
                 return RE::BSEventNotifyControl::kContinue;
             }
@@ -147,6 +160,30 @@ namespace IntegratedBow::Hud::State {
             const auto it = counts.find(ammo);
             return it == counts.end() ? 0 : std::max(0, it->second);
         }
+
+        // Spec 007: icons of the sets' items, resolved once per form (research R9).
+        const IconKey& CachedIcon(const RE::TESForm* form, const char* what) {
+            static std::unordered_map<std::uint32_t, IconKey> cache;  // NOSONAR: main thread only
+            const auto id = form->GetFormID();
+            if (const auto it = cache.find(id); it != cache.end()) return it->second;
+            return cache.emplace(id, ResolveIcon(form, what)).first->second;
+        }
+
+        // Spec 007 (Edge Case "bow of a set left the inventory", research R1): the active bow counts only while it is
+        // in the inventory. Checked when it changes, on a container change of its form and every 250 ms.
+        bool ActiveBowAvailable(std::uint32_t bowID) {
+            const auto uid = IntegratedBow::GetBowConfig().chosenBowUniqueID.load(std::memory_order_relaxed);
+            const auto now = Clock::now();
+            if (bowID != g_availBowID || uid != g_availBowUID || g_bowDirty.exchange(false, std::memory_order_relaxed) ||
+                now - g_bowAt >= kCountRefresh) {
+                g_availBowID = bowID;
+                g_availBowUID = uid;
+                g_watchedBow.store(bowID, std::memory_order_relaxed);
+                g_bowAvailable = bowID != 0 && BowState::IsBowCopyAvailable(bowID, uid);
+                g_bowAt = now;
+            }
+            return g_bowAvailable;
+        }
     }
 
     void MarkPreview() { g_previewAtMs.store(NowMs(), std::memory_order_relaxed); }
@@ -174,6 +211,8 @@ namespace IntegratedBow::Hud::State {
         // The chosen bow (FR-001, FR-004).
         const auto bowID = IntegratedBow::GetBowConfig().chosenBowFormID.load(std::memory_order_relaxed);
         const auto* bow = bowID ? RE::TESForm::LookupByID<RE::TESObjectWEAP>(bowID) : nullptr;
+        // Spec 007: an active bow out of the inventory is "no bow" (the HUD hides, unless ShowWithoutItems).
+        if (bow && !ActiveBowAvailable(bowID)) bow = nullptr;
 
         // The arrow the bow mode will use: the preferred one, otherwise the equipped one (FR-002).
         RE::TESAmmo* ammo = BowState::GetPreferredArrow();
@@ -237,5 +276,42 @@ namespace IntegratedBow::Hud::State {
 
         FillActivationHint(s, st);
         Snapshot::Publish(s);
+    }
+
+    void BuildSetsSnapshot(bool preview) {
+        SetsSnapshot out;
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        const int n = BowState::BowSets::VisibleCount();
+        out.count = static_cast<std::uint8_t>(n);
+        out.active = BowState::BowSets::Active();
+
+        for (int i = 0; i < n; ++i) {
+            const auto idx = static_cast<std::size_t>(i);
+            const auto& set = BowState::BowSets::At(idx);
+            SetView& v = out.sets[idx];
+            v.empty = set.IsEmpty();
+            v.hasBow = set.HasBow();
+            v.available = player && BowState::BowSets::IsAvailable(idx);
+
+            if (const auto* bow = set.bowFormID ? RE::TESForm::LookupByID<RE::TESObjectWEAP>(set.bowFormID) : nullptr) {
+                v.bowFormID = bow->GetFormID();
+                v.bowKind = bow->IsCrossbow() ? WeaponKind::Crossbow : WeaponKind::Bow;
+                v.bowIcon = CachedIcon(bow, "bow");
+                v.bowName = bow->GetName();
+            }
+            if (auto* ammo = set.arrowFormID ? RE::TESForm::LookupByID<RE::TESAmmo>(set.arrowFormID) : nullptr) {
+                v.ammoFormID = ammo->GetFormID();
+                v.ammoKind = ammo->IsBolt() ? AmmoKind::Bolt : AmmoKind::Arrow;
+                v.ammoIcon = CachedIcon(ammo, "ammo");
+                v.ammoCount = player ? CountInInventory(player, ammo) : 0;
+                v.ammoName = ammo->GetName();
+            }
+            if (preview && v.empty) {
+                v.sample = true;
+                v.available = true;
+                v.ammoCount = kPreviewCount;
+            }
+        }
+        Snapshot::PublishSets(out);
     }
 }

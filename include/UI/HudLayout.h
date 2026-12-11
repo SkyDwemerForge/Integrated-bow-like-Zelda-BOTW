@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <numbers>
 #include <cstdint>
 #include <format>
 #include <string>
@@ -146,6 +148,107 @@ namespace IntegratedBow::Hud::Layout {
         const float top = std::max(p.bowCenter.y + p.bowRadius, p.arrowCenter.y + p.arrowRadius) + 16.f * pxScale;
         const float halfW = std::max(p.bowRadius * 2.5f, 220.f * pxScale);
         return {p.bowCenter.x - halfW, top, p.bowCenter.x + halfW, top + 64.f * pxScale};
+    }
+
+    // Spec 007 (research R8): N pairs on a ring, shared by the inventory popup and the wheel.
+    inline constexpr int kMaxRing = 8;
+
+    struct RingPlacement {
+        Vec2 center;              // ring center on screen
+        float ringRadius = 0.f;   // from the ring center to each pair's box center; 0 with one pair
+        float innerRadius = 0.f;  // free disc in the middle of the ring
+        float pxScale = 1.f;      // style pixels -> screen pixels
+        float extent = 0.f;       // diagonal of one pair's box
+        int count = 0;
+        std::array<Placement, kMaxRing> pairs{};
+    };
+
+    // Each pair uses the HUD geometry scaled by st.scale x `scale` x UiScale. Set i sits at angle -90 deg + i x 360/n
+    // (set 1 on top, then clockwise). R = max(extent, 1.15 x extent / (2 sin(pi/n))), R = 0 with n = 1 (the popup of
+    // spec 006). The ring center is the screen center moved by the offsets (1080p reference pixels).
+    [[nodiscard]] inline RingPlacement PlaceRing(const HudStyle& st, float scale, float offsetX, float offsetY, int n,
+                                                 float screenW, float screenH) {
+        const float ui = UiScale(screenH);
+        const float k = st.scale * scale * ui;
+        n = std::clamp(n, 1, kMaxRing);
+
+        RingPlacement r;
+        r.count = n;
+        r.pxScale = k;
+
+        const float bowRadius = st.bow.radius * k;
+        const float arrowRadius = st.arrow.radius * k;
+        const Vec2 arrowRel{st.arrowOffsetX * bowRadius, st.arrowOffsetY * bowRadius};
+        const float minX = std::min(-bowRadius, arrowRel.x - arrowRadius);
+        const float maxX = std::max(bowRadius, arrowRel.x + arrowRadius);
+        const float minY = std::min(-bowRadius, arrowRel.y - arrowRadius);
+        const float maxY = std::max(bowRadius, arrowRel.y + arrowRadius);
+        // The pair's box center, relative to the bow center.
+        const Vec2 boxRel{(minX + maxX) * 0.5f, (minY + maxY) * 0.5f};
+        r.extent = std::hypot(maxX - minX, maxY - minY);
+
+        if (n > 1) {
+            const float s = std::sin(std::numbers::pi_v<float> / static_cast<float>(n));
+            r.ringRadius = std::max(r.extent, 1.15f * r.extent / (2.f * s));
+        }
+        r.innerRadius = std::max(0.f, r.ringRadius - r.extent * 0.5f);
+        r.center = {screenW * 0.5f + offsetX * ui, screenH * 0.5f + offsetY * ui};
+
+        for (int i = 0; i < n; ++i) {
+            const float a = -std::numbers::pi_v<float> * 0.5f +
+                            static_cast<float>(i) * 2.f * std::numbers::pi_v<float> / static_cast<float>(n);
+            const Vec2 boxCenter{r.center.x + r.ringRadius * std::cos(a), r.center.y + r.ringRadius * std::sin(a)};
+            Placement& p = r.pairs[static_cast<std::size_t>(i)];
+            p.pxScale = k;
+            p.bowRadius = bowRadius;
+            p.arrowRadius = arrowRadius;
+            p.bowCenter = {boxCenter.x - boxRel.x, boxCenter.y - boxRel.y};
+            p.arrowCenter = {p.bowCenter.x + arrowRel.x, p.bowCenter.y + arrowRel.y};
+        }
+        return r;
+    }
+
+    struct RingHit {
+        int set = -1;
+        PopupElement element = PopupElement::None;
+    };
+
+    // The (set, element) under the point; per pair the arrow is tested before the bow, like HitElement.
+    [[nodiscard]] inline RingHit HitRing(const RingPlacement& r, const HudStyle& st, Vec2 pt) {
+        for (int i = 0; i < r.count; ++i) {
+            if (const auto e = HitElement(r.pairs[static_cast<std::size_t>(i)], st, pt); e != PopupElement::None) {
+                return {i, e};
+            }
+        }
+        return {};
+    }
+
+    // The wheel slice the pointer (a vector from the ring center) points at: -1 inside the dead zone, otherwise the
+    // angular sector, set 0 on top, clockwise, each sector centered on its pair.
+    [[nodiscard]] inline int SliceAt(Vec2 pointer, int n, float deadzone) {
+        if (n < 1) return -1;
+        const float len = std::hypot(pointer.x, pointer.y);
+        if (len <= deadzone || len <= 0.f) return -1;
+        constexpr float kTwoPi = 2.f * std::numbers::pi_v<float>;
+        float a = std::atan2(pointer.x, -pointer.y);  // 0 on top, growing clockwise (screen y goes down)
+        if (a < 0.f) a += kTwoPi;
+        const float sector = kTwoPi / static_cast<float>(n);
+        const int i = static_cast<int>(std::floor((a + sector * 0.5f) / sector));
+        return i % n;
+    }
+
+    // The band of hints under the ring, centered on the ring (like PopupHintsRect).
+    [[nodiscard]] inline Rect RingHintsRect(const RingPlacement& r) {
+        float bottom = r.center.y;
+        float bowRadius = 0.f;
+        for (int i = 0; i < r.count; ++i) {
+            const auto& p = r.pairs[static_cast<std::size_t>(i)];
+            bottom = std::max({bottom, p.bowCenter.y + p.bowRadius, p.arrowCenter.y + p.arrowRadius});
+            bowRadius = p.bowRadius;
+        }
+        const float top = bottom + 16.f * r.pxScale;
+        const float halfW = std::max(bowRadius * 2.5f, 220.f * r.pxScale);
+        return {r.center.x - halfW, top, r.center.x + halfW, top + 64.f * r.pxScale};
     }
 
     [[nodiscard]] inline bool Contains(const Rect& r, Vec2 pt) noexcept {

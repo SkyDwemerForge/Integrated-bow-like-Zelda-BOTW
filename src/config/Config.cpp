@@ -2,6 +2,7 @@
 
 #include <SimpleIni.h>
 
+#include <algorithm>
 #include <string>
 
 #include "Config/ConfigPath.h"
@@ -135,6 +136,16 @@ namespace IntegratedBow {
                                           std::memory_order_relaxed);
         requireExclusiveHotkeyPatch.store(_getBool(ini, "Patches", "RequireExclusiveHotkeyPatch", false),
                                           std::memory_order_relaxed);
+
+        {
+            // Spec 007 (FR-027): a value out of 1..8 goes to the nearest limit, logged once.
+            const int raw = _getInt(ini, "Sets", "Count", kDefaultSets);
+            const int count = std::clamp(raw, kMinSets, kMaxSets);
+            if (count != raw) {
+                spdlog::info("[Config] [Sets] Count={} out of 1..8, using {}", raw, count);
+            }
+            setCount.store(count, std::memory_order_relaxed);
+        }
     }
 
     void BowConfig::Save() const {
@@ -181,6 +192,8 @@ namespace IntegratedBow {
         ini.Delete("Patches", "NoLeftBlockPatch");
         ini.SetBoolValue("Patches", "RequireExclusiveHotkeyPatch",
                          requireExclusiveHotkeyPatch.load(std::memory_order_relaxed));
+        ini.SetLongValue("Sets", "Count",
+                         static_cast<long>(std::clamp(setCount.load(std::memory_order_relaxed), kMinSets, kMaxSets)));
 
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);

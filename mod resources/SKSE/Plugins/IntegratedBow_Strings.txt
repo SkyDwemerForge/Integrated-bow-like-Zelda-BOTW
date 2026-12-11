@@ -23,6 +23,10 @@ Item_AutoDrawEnabled_Tip=If enabled, the bow will automatically start drawing an
 Item_sheathedDelay=S delay (s)
 Item_sheathedDelay_Tip=Time in seconds after releasing the key (in hold mode) for the weapon to be sheathed.
 
+; ==== General tab — Bow and arrow sets ====
+General_SetCount_Label=Number of sets
+General_SetCount_Tip=How many bow and arrow sets the inventory popup and the wheel show (1 to 8). Sets beyond this number are kept and come back if you raise it.
+
 ; ==== Controls tab — Input hotkeys ====
 Item_ActivationHotkey=Bow mode hotkey
 Item_PopupHotkey=Choose popup hotkey (inventory)
@@ -118,6 +122,15 @@ HUD_PopupOffsetY_Label=Offset Y
 HUD_PopupHighlight_Label=Highlight
 HUD_PopupHoverFill_Label=Hover fill
 HUD_PopupBackdrop_Label=Backdrop
+HUD_PopupActive_Label=Active set
+HUD_Section_Wheel=Wheel (in game)
+HUD_WheelScale_Label=Scale
+HUD_WheelOffsetX_Label=Offset X
+HUD_WheelOffsetY_Label=Offset Y
+HUD_WheelActive_Label=Active set
+HUD_WheelHighlight_Label=Highlight
+HUD_WheelHoverFill_Label=Hover fill
+HUD_WheelBackdrop_Label=Backdrop
 HUD_RestoreDefaults=Restore defaults
 HUD_RestoreDefaults_Tip=Puts every HUD setting back to its default. Click "Apply changes" to save.
 
@@ -127,6 +140,13 @@ Popup_Hint_Clear=Remove
 Popup_Hint_Close=Close
 Popup_Hint_NoItem=No item selected
 Popup_Hint_BowModeActive=Leave bow mode to change the bow or arrow
+
+; ==== Wheel ====
+Wheel_Hint_Use=Release: use
+Wheel_Hint_Cancel=Cancel
+Wheel_NoSet=No set
+Wheel_NoArrow=Equipped arrow
+Wheel_Unavailable=Bow not in the inventory
 
 ; ==== Quick Choose (in game) ====
 QuickChoose_Bow=Bow chosen: {}

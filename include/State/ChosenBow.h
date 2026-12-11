@@ -36,6 +36,12 @@ namespace BowState {
     [[nodiscard]] RE::ExtraDataList* FindAnyInstanceExtraForBase(RE::TESBoundObject const* base);
     // The copy of `base` in the player's inventory with this unique ID, or nullptr.
     [[nodiscard]] RE::ExtraDataList* FindLiveExtraByUniqueID(RE::TESBoundObject const* base, std::uint16_t uniqueID);
+    // Spec 007 (research R2): makes sure this copy has an item-unique-ID mark (creating, reusing or repairing it, as the
+    // chosen bow does) and returns its number; 0 when it cannot be marked (no copy given, or no inventory yet).
+    [[nodiscard]] std::uint16_t EnsureUniqueID(RE::TESBoundObject const* base, RE::ExtraDataList* extra);
+    // Spec 007: true when the bow with this form is in the player's inventory and, with `uniqueID != 0`, the copy with
+    // that mark is there. Quiet (no debug log), so the HUD and the wheel can call it every 250 ms.
+    [[nodiscard]] bool IsBowCopyAvailable(std::uint32_t formID, std::uint16_t uniqueID);
     [[nodiscard]] RE::ExtraDataList* ResolveLiveExtra(RE::TESBoundObject const* base,
                                                       RE::ExtraDataList const* candidate);
 }

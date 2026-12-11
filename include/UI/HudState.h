@@ -13,4 +13,9 @@ namespace IntegratedBow::Hud::State {
     // Called by the menu's HUD tab every frame it is drawn: for the next 250 ms the HUD is shown as a preview, even
     // where its visibility rules or an open menu would hide it (research R10). Thread-safe.
     void MarkPreview();
+
+    // Spec 007 (research R9): reads the N sets (availability, icons, arrow counts, names) and publishes a SetsSnapshot.
+    // Main thread; called only by the popup and the wheel, when they open and every 250 ms while open. `preview`: the
+    // empty sets get built-in icons and a sample count.
+    void BuildSetsSnapshot(bool preview);
 }

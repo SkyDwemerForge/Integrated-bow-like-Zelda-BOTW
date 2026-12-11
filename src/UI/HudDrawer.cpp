@@ -3,7 +3,9 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -96,12 +98,12 @@ namespace IntegratedBow::Hud::Drawer {
                          {1.f, 1.f}, IM_COL32(255, 255, 255, a));
         }
 
-        void DrawCount(ImDrawList* dl, const HudSnapshot& snap, const HudStyle& st, const Layout::Placement& p,
+        void DrawCount(ImDrawList* dl, std::int32_t count, const HudStyle& st, const Layout::Placement& p,
                        const Layout::Rect& iconRect, bool hasIcon, float alpha) {
             ImFont* font = Font::NumberFont();
             if (!font) return;
 
-            const std::string text = Layout::FormatCount(snap.ammoCount);
+            const std::string text = Layout::FormatCount(count);
             const ImVec2 size1 = font->CalcTextSizeA(1.f, FLT_MAX, 0.f, text.c_str());
             const float innerRadius = std::max(0.f, p.arrowRadius - st.arrow.ringWidth * p.pxScale * 0.5f);
             const auto placed = Layout::FitNumber(p.arrowCenter, p.arrowRadius, innerRadius, iconRect, hasIcon,
@@ -109,7 +111,7 @@ namespace IntegratedBow::Hud::Drawer {
                                                   st.number.gap * p.pxScale, st.number.offsetY);
             if (placed.size <= 0.f) return;
 
-            const ImU32 color = WithAlpha(snap.ammoCount <= 0 ? st.number.zeroColor : st.number.color, alpha);
+            const ImU32 color = WithAlpha(count <= 0 ? st.number.zeroColor : st.number.color, alpha);
             if (st.number.shadow) {
                 const ImVec2 sp{placed.topLeft.x + st.number.shadowOffsetX * p.pxScale,
                                 placed.topLeft.y + st.number.shadowOffsetY * p.pxScale};
@@ -211,7 +213,7 @@ namespace IntegratedBow::Hud::Drawer {
             const auto iconRect = Layout::IconRect(p.arrowCenter, p.arrowRadius, st.arrow);
             DrawIcon(dl, ammoIcon, iconRect, st.iconColor.alpha, g_alpha);
             // The count keeps its place even without an arrow icon, so it does not jump when the icon appears.
-            DrawCount(dl, snap, st, p, iconRect, true, g_alpha);
+            DrawCount(dl, snap.ammoCount, st, p, iconRect, true, g_alpha);
         };
 
         if (st.drawArrowOnTop) {
@@ -270,10 +272,9 @@ namespace IntegratedBow::Hud::Drawer {
             return x + font->CalcTextSizeA(textPx, FLT_MAX, 0.f, label.c_str()).x - pos.x;
         }
 
-        void DrawHints(ImDrawList* dl, const PopupSnapshot& snap, const Layout::Placement& p, float ui) {
+        void DrawHints(ImDrawList* dl, const PopupSnapshot& snap, const Layout::Rect& band, float ui) {
             ImFont* font = Font::TextFont();
             if (!font) return;
-            const auto band = Layout::PopupHintsRect(p, p.pxScale);
             const float textPx = kHintTextPx * ui;
             const float iconPx = textPx * 1.5f;
             const float gap = 24.f * ui;
@@ -327,7 +328,145 @@ namespace IntegratedBow::Hud::Drawer {
         }
     }
 
-    void DrawPopup(const PopupSnapshot& snap, const HudSnapshot& hud, const HudStyle& st, float screenW,
+    namespace {
+        // Spec 007 (T018): one set as a pair (bow + arrow), with the HUD's shapes, icons and count. The arrow is
+        // always drawn on top: it wins the hit test where both overlap.
+        void DrawPair(ImDrawList* dl, const SetView& v, const Layout::Placement& p, const HudStyle& st, bool hoverBow,
+                      bool hoverArrow, bool acceptsBow, bool acceptsArrow, std::uint32_t highlightColor,
+                      std::uint32_t hoverFillColor, float alpha) {
+            const bool showBow = v.bowFormID != 0 || v.sample;
+            const bool showAmmo = v.ammoFormID != 0 || v.sample;
+            const Icons::Image* bowIcon = showBow ? Icons::Get(v.bowIcon, Icons::Builtin(v.bowKind)) : nullptr;
+            const Icons::Image* ammoIcon = showAmmo ? Icons::Get(v.ammoIcon, Icons::Builtin(v.ammoKind)) : nullptr;
+            const float highlightWidth = std::max(st.bow.ringWidth, st.arrow.ringWidth) + 2.f;
+
+            DrawShape(dl, p.bowCenter, p.bowRadius, p.pxScale, st.bow, alpha);
+            if (hoverBow) {
+                DrawShapeColored(dl, p.bowCenter, p.bowRadius, p.pxScale, st.bow, hoverFillColor, 0u, 0.f, alpha);
+            }
+            DrawIcon(dl, bowIcon, Layout::IconRect(p.bowCenter, p.bowRadius, st.bow), st.iconColor.alpha, alpha);
+            if (acceptsBow) {
+                DrawShapeColored(dl, p.bowCenter, p.bowRadius, p.pxScale, st.bow, 0u, highlightColor, highlightWidth,
+                                 alpha);
+            }
+
+            DrawShape(dl, p.arrowCenter, p.arrowRadius, p.pxScale, st.arrow, alpha);
+            if (hoverArrow) {
+                DrawShapeColored(dl, p.arrowCenter, p.arrowRadius, p.pxScale, st.arrow, hoverFillColor, 0u, 0.f,
+                                 alpha);
+            }
+            const auto iconRect = Layout::IconRect(p.arrowCenter, p.arrowRadius, st.arrow);
+            DrawIcon(dl, ammoIcon, iconRect, st.iconColor.alpha, alpha);
+            if (showAmmo) DrawCount(dl, v.ammoCount, st, p, iconRect, true, alpha);
+            if (acceptsArrow) {
+                DrawShapeColored(dl, p.arrowCenter, p.arrowRadius, p.pxScale, st.arrow, 0u, highlightColor,
+                                 highlightWidth, alpha);
+            }
+        }
+
+        // The box around one pair.
+        Layout::Rect PairBox(const Layout::Placement& p) {
+            return {std::min(p.bowCenter.x - p.bowRadius, p.arrowCenter.x - p.arrowRadius),
+                    std::min(p.bowCenter.y - p.bowRadius, p.arrowCenter.y - p.arrowRadius),
+                    std::max(p.bowCenter.x + p.bowRadius, p.arrowCenter.x + p.arrowRadius),
+                    std::max(p.bowCenter.y + p.bowRadius, p.arrowCenter.y + p.arrowRadius)};
+        }
+
+        // Spec 007: the set number 1..N, small, beside the pair, in the HUD font. Nothing with one set, so the popup
+        // looks like the one of spec 006 (contract wheel-style-ini.md).
+        void DrawSetNumber(ImDrawList* dl, int index, int count, const Layout::Placement& p, const HudStyle& /*st*/,
+                           float alpha) {
+            if (count <= 1) return;
+            ImFont* font = Font::TextFont();
+            if (!font) return;
+            const std::string text = std::to_string(index + 1);
+            const float px = 18.f * p.pxScale;
+            const ImVec2 size = font->CalcTextSizeA(px, FLT_MAX, 0.f, text.c_str());
+            const auto box = PairBox(p);
+            const ImVec2 pos{box.x0 - size.x - 4.f * p.pxScale, p.bowCenter.y + p.bowRadius - size.y};
+            dl->AddText(font, px, {pos.x + 1.f, pos.y + 1.f}, WithAlpha(0xC8000000u, alpha), text.c_str());
+            dl->AddText(font, px, pos, WithAlpha(0xFFFFFFFFu, alpha), text.c_str());
+        }
+
+        // Spec 007: the ring around the active set.
+        void DrawActiveRing(ImDrawList* dl, const Layout::Placement& p, std::uint32_t color, float alpha) {
+            if (((color >> 24) & 0xFFu) == 0) return;
+            const auto box = PairBox(p);
+            const ImVec2 c{(box.x0 + box.x1) * 0.5f, (box.y0 + box.y1) * 0.5f};
+            const float r = std::hypot(box.Width(), box.Height()) * 0.5f + 4.f * p.pxScale;
+            dl->AddCircle(c, r, WithAlpha(color, alpha), 0, std::max(1.5f, 2.f * p.pxScale));
+        }
+
+        // One key of a combo as its Wheeler icon, or its text in a frame. Returns the width.
+        float DrawKey(ImDrawList* dl, ImFont* font, int code, HintDevice device, ImVec2 pos, float iconPx,
+                      float textPx, bool draw) {
+            if (const auto* icon = Icons::GetKeyIcon(code, device)) {
+                if (draw) {
+                    dl->AddImage(reinterpret_cast<ImTextureID>(icon->srv), pos, {pos.x + iconPx, pos.y + iconPx});
+                }
+                return iconPx;
+            }
+            const auto text = Icons::KeyText(code, device);
+            const float pad = textPx * 0.3f;
+            const float w = std::max(font->CalcTextSizeA(textPx, FLT_MAX, 0.f, text.c_str()).x + pad * 2.f, iconPx);
+            if (draw) {
+                dl->AddRectFilled(pos, {pos.x + w, pos.y + iconPx}, IM_COL32(0, 0, 0, 180), 3.f);
+                dl->AddRect(pos, {pos.x + w, pos.y + iconPx}, IM_COL32(220, 220, 220, 220), 3.f);
+                const float tw = font->CalcTextSizeA(textPx, FLT_MAX, 0.f, text.c_str()).x;
+                const float th = font->CalcTextSizeA(textPx, FLT_MAX, 0.f, "Ag").y;
+                dl->AddText(font, textPx, {pos.x + (w - tw) * 0.5f, pos.y + (iconPx - th) * 0.5f},
+                            IM_COL32(255, 255, 255, 255), text.c_str());
+            }
+            return w;
+        }
+
+        // A combo of keys joined by "+", then a label. Returns the width; draws only with `draw`.
+        float DrawComboHint(ImDrawList* dl, ImFont* font, const std::array<int, 3>& keys, HintDevice device,
+                            const std::string& label, ImVec2 pos, float iconPx, float textPx, bool draw) {
+            float x = pos.x;
+            const float textH = font->CalcTextSizeA(textPx, FLT_MAX, 0.f, "Ag").y;
+            const float textY = pos.y + (iconPx - textH) * 0.5f;
+            bool first = true;
+            for (const int code : keys) {
+                if (code < 0) continue;
+                if (!first) {
+                    if (draw) Text(dl, font, textPx, {x + 2.f, textY}, IM_COL32(255, 255, 255, 255), "+");
+                    x += font->CalcTextSizeA(textPx, FLT_MAX, 0.f, "+").x + 4.f;
+                }
+                x += DrawKey(dl, font, code, device, {x, pos.y}, iconPx, textPx, draw) + 2.f;
+                first = false;
+            }
+            x += 6.f;
+            if (draw) Text(dl, font, textPx, {x, textY}, IM_COL32(230, 230, 230, 255), label);
+            return x + font->CalcTextSizeA(textPx, FLT_MAX, 0.f, label.c_str()).x - pos.x;
+        }
+
+        // Spec 007 (FR-022): under the wheel, "[combo] Release: use" and "[Esc]/[Y] Cancel"; Wheeler icons when
+        // they exist, the key names as text without Wheeler.
+        void DrawWheelHints(ImDrawList* dl, const WheelSnapshot& snap, const Layout::Rect& band, float ui) {
+            ImFont* font = Font::TextFont();
+            if (!font) return;
+            const float textPx = kHintTextPx * ui;
+            const float iconPx = textPx * 1.5f;
+            const float gap = 28.f * ui;
+            constexpr int kEsc = 0x01;
+            constexpr int kPadY = 266 + 13;
+            const std::array<int, 3> cancel{snap.hintDevice == HintDevice::Keyboard ? kEsc : kPadY, -1, -1};
+
+            const float wUse = DrawComboHint(dl, font, snap.hotkeyKeys, snap.hintDevice, snap.hintUse, {}, iconPx,
+                                             textPx, false);
+            const float wCancel =
+                DrawComboHint(dl, font, cancel, snap.hintDevice, snap.hintCancel, {}, iconPx, textPx, false);
+            const float midX = (band.x0 + band.x1) * 0.5f;
+            float x = midX - (wUse + gap + wCancel) * 0.5f;
+            x += DrawComboHint(dl, font, snap.hotkeyKeys, snap.hintDevice, snap.hintUse, {x, band.y0}, iconPx, textPx,
+                               true) +
+                 gap;
+            DrawComboHint(dl, font, cancel, snap.hintDevice, snap.hintCancel, {x, band.y0}, iconPx, textPx, true);
+        }
+    }
+
+    void DrawPopup(const PopupSnapshot& snap, const SetsSnapshot& sets, const HudStyle& st, float screenW,
                    float screenH) {
         if (screenW <= 0.f || screenH <= 0.f) return;
         DrawToast(snap, screenW, screenH);
@@ -337,46 +476,71 @@ namespace IntegratedBow::Hud::Drawer {
         ImDrawList* dl = ImGui::GetForegroundDrawList();
         if (!snap.preview) dl->AddRectFilled({0.f, 0.f}, {screenW, screenH}, st.popup.backdropColor);
 
-        const auto p = Layout::PlacePopup(st, screenW, screenH);
-        const bool anyBow = hud.bowFormID != 0 || hud.preview || snap.preview;
-        const bool anyAmmo = hud.ammoFormID != 0 || hud.preview || snap.preview;
-        const Icons::Image* bowIcon = anyBow ? Icons::Get(hud.bowIcon, Icons::Builtin(hud.bowKind)) : nullptr;
-        const Icons::Image* ammoIcon = anyAmmo ? Icons::Get(hud.ammoIcon, Icons::Builtin(hud.ammoKind)) : nullptr;
-        const auto hovered = static_cast<Layout::PopupElement>(snap.hovered);
-        const float highlightWidth = std::max(st.bow.ringWidth, st.arrow.ringWidth) + 2.f;
+        // Spec 007 (FR-009, FR-010): the N sets on a ring; actions act on the pair under the cursor.
+        const int count = std::max<int>(sets.count, 1);
+        const auto ring = Layout::PlaceRing(st, st.popup.scale, st.popup.offsetX, st.popup.offsetY, count, screenW,
+                                           screenH);
+        const auto element = static_cast<Layout::PopupElement>(snap.hoveredElement);
+        for (int i = 0; i < ring.count; ++i) {
+            const auto& p = ring.pairs[static_cast<std::size_t>(i)];
+            const auto& v = sets.sets[static_cast<std::size_t>(i)];
+            const bool hovered = snap.hoveredSet == i;
+            DrawPair(dl, v, p, st, hovered && element == Layout::PopupElement::Bow,
+                     hovered && element == Layout::PopupElement::Arrow, snap.acceptsBow, snap.acceptsArrow,
+                     st.popup.highlightColor, st.popup.hoverFillColor, 1.f);
+            if (ring.count > 1 && i == sets.active) DrawActiveRing(dl, p, st.popup.activeColor, 1.f);
+            DrawSetNumber(dl, i, ring.count, p, st, 1.f);
+        }
 
-        const auto drawBow = [&] {
-            DrawShape(dl, p.bowCenter, p.bowRadius, p.pxScale, st.bow, 1.f);
-            if (hovered == Layout::PopupElement::Bow) {
-                DrawShapeColored(dl, p.bowCenter, p.bowRadius, p.pxScale, st.bow, st.popup.hoverFillColor, 0u, 0.f,
-                                 1.f);
-            }
-            DrawIcon(dl, bowIcon, Layout::IconRect(p.bowCenter, p.bowRadius, st.bow), st.iconColor.alpha, 1.f);
-            if (snap.acceptsBow) {
-                DrawShapeColored(dl, p.bowCenter, p.bowRadius, p.pxScale, st.bow, 0u, st.popup.highlightColor,
-                                 highlightWidth, 1.f);
-            }
-        };
-        const auto drawArrow = [&] {
-            DrawShape(dl, p.arrowCenter, p.arrowRadius, p.pxScale, st.arrow, 1.f);
-            if (hovered == Layout::PopupElement::Arrow) {
-                DrawShapeColored(dl, p.arrowCenter, p.arrowRadius, p.pxScale, st.arrow, st.popup.hoverFillColor, 0u,
-                                 0.f, 1.f);
-            }
-            const auto iconRect = Layout::IconRect(p.arrowCenter, p.arrowRadius, st.arrow);
-            DrawIcon(dl, ammoIcon, iconRect, st.iconColor.alpha, 1.f);
-            if (anyAmmo) DrawCount(dl, hud, st, p, iconRect, true, 1.f);
-            if (snap.acceptsArrow) {
-                DrawShapeColored(dl, p.arrowCenter, p.arrowRadius, p.pxScale, st.arrow, 0u, st.popup.highlightColor,
-                                 highlightWidth, 1.f);
-            }
-        };
-
-        // The arrow element is always on top in the popup: it wins the hit test where both overlap.
-        drawBow();
-        drawArrow();
-
-        DrawHints(dl, snap, p, Layout::UiScale(screenH) * st.popup.scale / 1.6f);
+        DrawHints(dl, snap, Layout::RingHintsRect(ring), Layout::UiScale(screenH) * st.popup.scale / 1.6f);
         if (!snap.preview) DrawCursor(dl, {snap.cursorX, snap.cursorY});
+    }
+
+    void DrawWheel(const WheelSnapshot& snap, const SetsSnapshot& sets, const HudStyle& st, float screenW,
+                   float screenH) {
+        if (!snap.open || screenW <= 0.f || screenH <= 0.f) return;
+
+        ImDrawList* dl = ImGui::GetForegroundDrawList();
+        if (!snap.preview) dl->AddRectFilled({0.f, 0.f}, {screenW, screenH}, st.wheel.backdropColor);
+
+        const int count = std::max<int>(sets.count, 1);
+        const auto ring =
+            Layout::PlaceRing(st, st.wheel.scale, st.wheel.offsetX, st.wheel.offsetY, count, screenW, screenH);
+        for (int i = 0; i < ring.count; ++i) {
+            const auto& p = ring.pairs[static_cast<std::size_t>(i)];
+            const auto& v = sets.sets[static_cast<std::size_t>(i)];
+            const bool hovered = snap.hovered == i;
+            // A slice that cannot be chosen (no bow, or bow out of the inventory) at 40% (contract wheel-style-ini.md).
+            const float alpha = v.available ? 1.f : 0.4f;
+            DrawPair(dl, v, p, st, hovered, hovered, hovered, hovered, st.wheel.highlightColor,
+                     st.wheel.hoverFillColor, alpha);
+            if (i == sets.active) DrawActiveRing(dl, p, st.wheel.activeColor, 1.f);
+            DrawSetNumber(dl, i, ring.count, p, st, alpha);
+        }
+
+        // The pointer: a thin line from the center.
+        const ImVec2 c{ring.center.x, ring.center.y};
+        if (snap.pointerX != 0.f || snap.pointerY != 0.f) {
+            dl->AddLine(c, {c.x + snap.pointerX, c.y + snap.pointerY}, WithAlpha(st.wheel.highlightColor, 0.8f),
+                        std::max(1.5f, 2.f * ring.pxScale));
+        }
+        dl->AddCircleFilled(c, std::max(3.f, 4.f * ring.pxScale), WithAlpha(st.wheel.highlightColor, 1.f));
+
+        // The pointed set's bow and arrow in the center.
+        if (ImFont* font = Font::TextFont()) {
+            const float ui = Layout::UiScale(screenH);
+            const float titlePx = 22.f * ui;
+            const float subPx = 18.f * ui;
+            const ImVec2 ts = font->CalcTextSizeA(titlePx, FLT_MAX, 0.f, snap.title.c_str());
+            float y = c.y + 10.f * ui;
+            Text(dl, font, titlePx, {c.x - ts.x * 0.5f, y}, IM_COL32(255, 255, 255, 255), snap.title);
+            if (!snap.subtitle.empty()) {
+                y += ts.y + 2.f * ui;
+                const ImVec2 ss = font->CalcTextSizeA(subPx, FLT_MAX, 0.f, snap.subtitle.c_str());
+                Text(dl, font, subPx, {c.x - ss.x * 0.5f, y}, IM_COL32(220, 220, 220, 255), snap.subtitle);
+            }
+        }
+
+        DrawWheelHints(dl, snap, Layout::RingHintsRect(ring), Layout::UiScale(screenH));
     }
 }

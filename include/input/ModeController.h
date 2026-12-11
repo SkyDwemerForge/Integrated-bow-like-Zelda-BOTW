@@ -110,6 +110,11 @@ namespace BowInput {
 
         void ForceImmediateExit();
 
+        // Spec 007 (contract wheel-input.md §5): the wheel opens with the bow mode active, entering or exiting. Cancels
+        // the shot, then exits by the normal path (the same restore). Returns true when a manual draw was cancelled:
+        // the caller then calls Wheel::ConsumeAttackButtons() so the physical release fires nothing (FR-025).
+        bool ExitForWheel();
+
         [[nodiscard]] bool IsHotkeyDown() const noexcept;
         [[nodiscard]] bool IsInHoldAutoExitDelay() const noexcept;
 

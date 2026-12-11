@@ -126,7 +126,21 @@ namespace IntegratedBow::Hud {
         std::uint32_t highlightColor = 0xFF7AD2FFu;  // gold in 0xAABBGGRR
         std::uint32_t hoverFillColor = 0x40FFFFFFu;
         std::uint32_t backdropColor = 0x80000000u;
+        // Spec 007: the ring around the active set.
+        std::uint32_t activeColor = 0xFFFFFFFFu;
         bool operator==(const PopupStyle&) const = default;
+    };
+
+    // Spec 007 (contract wheel-style-ini.md): the in-game wheel of bow and arrow sets.
+    struct WheelStyle {
+        float scale = 1.2f;
+        float offsetX = 0.f;
+        float offsetY = 0.f;
+        std::uint32_t activeColor = 0xFFFFFFFFu;
+        std::uint32_t highlightColor = 0xFF7AD2FFu;
+        std::uint32_t hoverFillColor = 0x40FFFFFFu;
+        std::uint32_t backdropColor = 0x40000000u;
+        bool operator==(const WheelStyle&) const = default;
     };
 
     // Spec 006: the icon of the bow mode hotkey (or combo), under the bow element. Offsets in style pixels, from the
@@ -163,6 +177,7 @@ namespace IntegratedBow::Hud {
         FontStyle font;
         ButtonIcons buttonIcons = ButtonIcons::Keyboard;
         PopupStyle popup;
+        WheelStyle wheel;
         ActivationHintStyle activationHint;
 
         // Incremented by every Style::Edit. Not saved.

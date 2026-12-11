@@ -148,7 +148,9 @@ namespace IntegratedBow::Hud::Render {
                 ImGui::NewFrame();
                 const HudSnapshot hud = Snapshot::Read();
                 Drawer::Draw(hud, style, io.DisplaySize.x, io.DisplaySize.y, io.DeltaTime);
-                Drawer::DrawPopup(Snapshot::ReadPopup(), hud, style, io.DisplaySize.x, io.DisplaySize.y);
+                const SetsSnapshot sets = Snapshot::ReadSets();
+                Drawer::DrawPopup(Snapshot::ReadPopup(), sets, style, io.DisplaySize.x, io.DisplaySize.y);
+                Drawer::DrawWheel(Snapshot::ReadWheel(), sets, style, io.DisplaySize.x, io.DisplaySize.y);
                 ImGui::EndFrame();
                 ImGui::Render();
                 ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

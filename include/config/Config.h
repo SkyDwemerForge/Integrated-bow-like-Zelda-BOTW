@@ -43,6 +43,11 @@ namespace IntegratedBow {
     inline constexpr std::array<int, 3> kPopupKbDefault{0x23, -1, -1};  // H
     inline constexpr std::array<int, 3> kPopupGpDefault{9, 8, -1};      // RB + LB
 
+    // Spec 007: how many bow and arrow sets the popup and the wheel show (FR-002, research R4).
+    inline constexpr int kMinSets = 1;
+    inline constexpr int kMaxSets = 8;
+    inline constexpr int kDefaultSets = 4;
+
     struct BowConfig {
         std::atomic<BowMode> mode{BowMode::Hold};
 
@@ -53,6 +58,9 @@ namespace IntegratedBow {
         std::atomic<std::uint32_t> chosenBowFormID{0};
         std::atomic<std::uint16_t> chosenBowUniqueID{0};
         std::atomic<std::uint32_t> preferredArrowFormID{0};
+
+        // Spec 007: number of visible sets, 1..8 ([Sets] Count). Written by the General tab, read by the main thread.
+        std::atomic<int> setCount{kDefaultSets};
 
         std::atomic<bool> autoDrawEnabled{true};
         std::atomic<float> sheathedDelaySeconds{1.0f};

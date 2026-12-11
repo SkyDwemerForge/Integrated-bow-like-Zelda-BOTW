@@ -59,7 +59,9 @@ namespace IntegratedBow::Hud {
         bool preview = false;
         float cursorX = 0.f;
         float cursorY = 0.f;
-        std::uint8_t hovered = 0;  // Layout::PopupElement
+        // Spec 007: the (set, element) under the cursor. hoveredSet -1 = none; hoveredElement = Layout::PopupElement.
+        std::int8_t hoveredSet = -1;
+        std::uint8_t hoveredElement = 0;
         bool acceptsBow = false;
         bool acceptsArrow = false;
         bool locked = false;  // bow mode active: nothing can change (FR-004a)
@@ -73,6 +75,46 @@ namespace IntegratedBow::Hud {
         std::int64_t toastStartMs = 0;  // steady clock, ms
     };
 
+    // Spec 007 (data-model "SetView"): one bow and arrow set as the popup and the wheel draw it.
+    struct SetView {
+        bool empty = true;       // no bow and no arrow
+        bool hasBow = false;
+        bool available = false;  // the bow is in the inventory (the right copy)
+        std::uint32_t bowFormID = 0;
+        WeaponKind bowKind = WeaponKind::Bow;
+        IconKey bowIcon;
+        std::uint32_t ammoFormID = 0;  // 0: empty arrow element
+        AmmoKind ammoKind = AmmoKind::Arrow;
+        IconKey ammoIcon;
+        std::int32_t ammoCount = 0;
+        std::string bowName;
+        std::string ammoName;
+        // HUD tab preview of an empty set: built-in icons and a sample count.
+        bool sample = false;
+    };
+
+    // Spec 007: the N sets. Published only while the popup or the wheel is open or in preview (research R9).
+    struct SetsSnapshot {
+        std::uint8_t count = 0;  // N; only the first `count` sets are valid
+        std::uint8_t active = 0;
+        std::array<SetView, 8> sets;
+    };
+
+    // Spec 007 (data-model "WheelSnapshot"): the in-game wheel in one frame.
+    struct WheelSnapshot {
+        bool open = false;
+        bool preview = false;
+        float pointerX = 0.f;  // vector from the ring center, screen pixels
+        float pointerY = 0.f;
+        std::int8_t hovered = -1;
+        HintDevice hintDevice = HintDevice::Keyboard;
+        std::array<int, 3> hotkeyKeys{-1, -1, -1};  // the combo that opened the wheel, for the "release" hint
+        std::string hintUse;
+        std::string hintCancel;
+        std::string title;     // bow of the pointed set
+        std::string subtitle;  // arrow of the pointed set, or why it cannot be used
+    };
+
     // The screen size of the last Present, for the popup's cursor and hit test on the main thread.
     namespace Screen {
         inline std::atomic<float> g_w{1920.f};  // NOSONAR
@@ -84,6 +126,28 @@ namespace IntegratedBow::Hud {
             inline std::mutex g_mutex;          // NOSONAR
             inline HudSnapshot g_value;         // NOSONAR
             inline PopupSnapshot g_popupValue;  // NOSONAR
+            inline SetsSnapshot g_setsValue;    // NOSONAR
+            inline WheelSnapshot g_wheelValue;  // NOSONAR
+        }
+
+        inline void PublishSets(const SetsSnapshot& s) {
+            std::scoped_lock lock(detail::g_mutex);
+            detail::g_setsValue = s;
+        }
+
+        [[nodiscard]] inline SetsSnapshot ReadSets() {
+            std::scoped_lock lock(detail::g_mutex);
+            return detail::g_setsValue;
+        }
+
+        inline void PublishWheel(const WheelSnapshot& s) {
+            std::scoped_lock lock(detail::g_mutex);
+            detail::g_wheelValue = s;
+        }
+
+        [[nodiscard]] inline WheelSnapshot ReadWheel() {
+            std::scoped_lock lock(detail::g_mutex);
+            return detail::g_wheelValue;
         }
 
         inline void PublishPopup(const PopupSnapshot& s) {

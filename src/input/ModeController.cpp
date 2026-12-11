@@ -15,6 +15,7 @@
 #include "PCH.h"
 #include "Patchs/HiddenItemsPatch.h"
 #include "Patchs/SkipEquipController.h"
+#include "State/BowSets.h"
 #include "State/ChosenBow.h"
 #include "State/LoadoutRestore.h"
 #include "State/SessionState.h"
@@ -676,6 +677,8 @@ namespace BowInput {
         st.wasCombatPosed = false;
         st.isEquipingBow = false;
         st.isUsingBow = false;
+        st.modeBow = {};
+        st.modeAmmo = nullptr;
 
         BowState::ClearPrevExtraEquipped();
         BowState::ClearPrevAmmo();
@@ -699,6 +702,54 @@ namespace BowInput {
         ResetSmartState();
     }
 
+    bool BowModeController::ExitForWheel() {
+        [[maybe_unused]] const bool usingBow = BowState::IsUsingBow();
+        [[maybe_unused]] const bool equipping = BowState::IsEquipingBow();
+        [[maybe_unused]] const bool exitPending = exit_.pending;
+        if (!usingBow && !equipping && !exitPending) return false;
+
+        // 1. The string goes slack without a shot (FR-025): the auto attack's own cancel when it holds the attack;
+        //    otherwise a manual draw (Press or Smart mode, or auto draw off) gets the same suppressed release.
+        auto& autoAttack = AutoAttackController::Get();
+        const bool autoControlling = autoAttack.IsControlling();
+        (void)autoAttack.BeginCancel();
+
+        bool manualCancelled = false;
+        if (!autoControlling) {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (const auto* actorState = player ? player->AsActorState() : nullptr) {
+                using enum RE::ATTACK_STATE_ENUM;
+                const auto attack = actorState->GetAttackState();
+                if (attack == kBowDraw || attack == kBowAttached || attack == kBowDrawn) {
+                    AttackCommand cmd;
+                    cmd.id = NextAttackCommandId();
+                    cmd.hand = AttackHand::Right;
+                    cmd.phase = AttackPhase::Release;
+                    cmd.origin = AttackOrigin::Cancel;
+                    cmd.suppressRelease = true;
+                    (void)AttackDelivery::Deliver(cmd, 0.1f);
+                    manualCancelled = true;
+                }
+            }
+        }
+
+        // 2. and 3. The normal exit, now: a delayed exit loses its delay (keeping the wait for the bow to equip).
+        CancelPostExitAction("wheel");
+        if (exit_.pending) {
+            exit_.delayMs = 0;
+        } else {
+            ScheduleExitBowMode(!BowState::IsBowEquipped(), 0);
+        }
+
+        // 4. Holding the activation hotkey does not bring the mode back (FR-026).
+        hotkeyDown = false;
+        GetHotkeyRuntimeMut().suppressUntilReleased = true;
+
+        BOW_DEBUG_LOG("[Wheel] exit bow mode for the wheel (using={}, equipping={}, exitPending={}, manualDraw={})",
+                      usingBow, equipping, exitPending, manualCancelled);
+        return manualCancelled;
+    }
+
     void BowModeController::OnKeyPressed(RE::PlayerCharacter* player) {
         lastHotkeyPressMs.store(NowMs(), std::memory_order_relaxed);
 
@@ -714,6 +765,8 @@ namespace BowInput {
 
         auto& st = BowState::Get();
 
+        // Spec 007 (research R1): the active set's bow came back to the inventory after the mirror was cleared.
+        BowState::BowSets::EnsureMirror();
         if (!BowState::EnsureChosenBowInInventory()) return;
 
         if (const RE::TESObjectWEAP* bow = st.chosenBow.base ? st.chosenBow.base->As<RE::TESObjectWEAP>() : nullptr;
@@ -793,6 +846,10 @@ namespace BowInput {
 
         BowState::LogEquipCall("enter", true, bow, bowExtra);
         equipMgr->EquipObject(player, bow, bowExtra, 1, nullptr, true, false, true, false);
+        // Spec 007 (research R6): the restore unequips what the mode really equipped, not the mirror, which the wheel
+        // may change while the exit is still running.
+        st.modeBow = {st.chosenBow.base, bowExtra};
+        st.modeAmmo = nullptr;
 
         st.isUsingBow = true;
         st.isEquipingBow = false;
@@ -810,6 +867,7 @@ namespace BowInput {
             if (!inv.empty()) {
                 BowState::LogEquipCall("enter", true, preferred, nullptr);
                 equipMgr->EquipObject(player, preferred, nullptr, 1, nullptr, true, false, true, false);
+                st.modeAmmo = preferred;
             }
         }
 

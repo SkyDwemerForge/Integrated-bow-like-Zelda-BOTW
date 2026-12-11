@@ -354,6 +354,16 @@ namespace IntegratedBow::Hud::Style {
                 r.Color("Popup", "HighlightColor", st.popup.highlightColor);
                 r.Color("Popup", "HoverFillColor", st.popup.hoverFillColor);
                 r.Color("Popup", "BackdropColor", st.popup.backdropColor);
+                r.Color("Popup", "ActiveColor", st.popup.activeColor);
+
+                // Spec 007: the in-game wheel.
+                r.Float("Wheel", "Scale", st.wheel.scale, Range::kPopupScaleMin, Range::kPopupScaleMax);
+                r.Float("Wheel", "OffsetX", st.wheel.offsetX, -Range::kPopupOffsetMax, Range::kPopupOffsetMax);
+                r.Float("Wheel", "OffsetY", st.wheel.offsetY, -Range::kPopupOffsetMax, Range::kPopupOffsetMax);
+                r.Color("Wheel", "ActiveColor", st.wheel.activeColor);
+                r.Color("Wheel", "HighlightColor", st.wheel.highlightColor);
+                r.Color("Wheel", "HoverFillColor", st.wheel.hoverFillColor);
+                r.Color("Wheel", "BackdropColor", st.wheel.backdropColor);
 
                 // Spec 006: the activation hotkey under the bow element.
                 r.Bool("ActivationHint", "Enabled", st.activationHint.enabled);
@@ -423,6 +433,15 @@ namespace IntegratedBow::Hud::Style {
         ini.SetValue("Popup", "HighlightColor", FormatColor(st.popup.highlightColor).c_str());
         ini.SetValue("Popup", "HoverFillColor", FormatColor(st.popup.hoverFillColor).c_str());
         ini.SetValue("Popup", "BackdropColor", FormatColor(st.popup.backdropColor).c_str());
+        ini.SetValue("Popup", "ActiveColor", FormatColor(st.popup.activeColor).c_str());
+
+        ini.SetValue("Wheel", "Scale", FormatFloat(st.wheel.scale).c_str());
+        ini.SetValue("Wheel", "OffsetX", FormatFloat(st.wheel.offsetX).c_str());
+        ini.SetValue("Wheel", "OffsetY", FormatFloat(st.wheel.offsetY).c_str());
+        ini.SetValue("Wheel", "ActiveColor", FormatColor(st.wheel.activeColor).c_str());
+        ini.SetValue("Wheel", "HighlightColor", FormatColor(st.wheel.highlightColor).c_str());
+        ini.SetValue("Wheel", "HoverFillColor", FormatColor(st.wheel.hoverFillColor).c_str());
+        ini.SetValue("Wheel", "BackdropColor", FormatColor(st.wheel.backdropColor).c_str());
 
         ini.SetValue("ActivationHint", "Enabled", FormatBool(st.activationHint.enabled));
         ini.SetValue("ActivationHint", "Scale", FormatFloat(st.activationHint.scale).c_str());

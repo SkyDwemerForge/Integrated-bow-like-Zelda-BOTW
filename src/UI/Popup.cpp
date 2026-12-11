@@ -8,11 +8,13 @@
 #include <string>
 
 #include "PCH.h"
+#include "State/BowSets.h"
 #include "State/ChosenBow.h"
 #include "State/ConsideredItem.h"
 #include "UI/HudIcons.h"
 #include "UI/HudLayout.h"
 #include "UI/HudSnapshot.h"
+#include "UI/HudState.h"
 #include "UI/HudStyle.h"
 #include "UI/Strings.h"
 
@@ -28,6 +30,8 @@ namespace IntegratedBow::Popup {
         constexpr float kStickDeadzone = 0.15f;
         constexpr float kStickPxPerFrame = 12.f;
         constexpr std::int64_t kPreviewWindowMs = 250;
+        // Spec 007 (research R9): the sets' availability and counts are read on open and every 250 ms.
+        constexpr std::int64_t kSetsRefreshMs = 250;
 
         struct PopupState {
             bool open{false};
@@ -47,6 +51,7 @@ namespace IntegratedBow::Popup {
         std::string g_toastText;                     // NOSONAR
         std::int64_t g_toastStartMs{0};              // NOSONAR
         std::atomic<std::int64_t> g_previewAtMs{0};  // NOSONAR
+        std::int64_t g_setsRefreshMs{0};             // NOSONAR
 
         std::int64_t NowMs() {
             using Clock = std::chrono::steady_clock;
@@ -80,12 +85,30 @@ namespace IntegratedBow::Popup {
             return std::ranges::any_of(menus, [ui](const RE::BSFixedString& m) { return ui->IsMenuOpen(m); });
         }
 
-        Hud::Layout::Placement Place(const Hud::HudStyle& st) {
-            return Hud::Layout::PlacePopup(st, Hud::Screen::g_w.load(std::memory_order_relaxed),
-                                           Hud::Screen::g_h.load(std::memory_order_relaxed));
+        // Spec 007 (research R8): the N sets on a ring; with one set, the popup of spec 006.
+        Hud::Layout::RingPlacement Place(const Hud::HudStyle& st) {
+            return Hud::Layout::PlaceRing(st, st.popup.scale, st.popup.offsetX, st.popup.offsetY,
+                                          BowState::BowSets::VisibleCount(),
+                                          Hud::Screen::g_w.load(std::memory_order_relaxed),
+                                          Hud::Screen::g_h.load(std::memory_order_relaxed));
         }
 
-        PopupElement Hovered(const Hud::HudStyle& st) { return Hud::Layout::HitElement(Place(st), st, g_state.cursor); }
+        Hud::Layout::RingHit Hovered(const Hud::HudStyle& st) {
+            return Hud::Layout::HitRing(Place(st), st, g_state.cursor);
+        }
+
+        // The set the cursor opens on: the active one.
+        Vec2 ActiveBowCenter(const Hud::Layout::RingPlacement& ring) {
+            const auto active = std::min<int>(BowState::BowSets::Active(), ring.count - 1);
+            return ring.pairs[static_cast<std::size_t>(std::max(active, 0))].bowCenter;
+        }
+
+        void RefreshSets(bool preview, bool force) {
+            const auto now = NowMs();
+            if (!force && now - g_setsRefreshMs < kSetsRefreshMs) return;
+            Hud::State::BuildSetsSnapshot(preview);
+            g_setsRefreshMs = now;
+        }
 
         void ClampCursor() {
             const float w = Hud::Screen::g_w.load(std::memory_order_relaxed);
@@ -116,9 +139,9 @@ namespace IntegratedBow::Popup {
             auto& s = g_state;
             ReadCandidates();
             const auto st = Hud::Style::Snapshot();
-            const auto p = Place(st);
-            s.cursor = p.bowCenter;
+            s.cursor = ActiveBowCenter(Place(st));
             s.stickX = s.stickY = 0.f;
+            RefreshSets(false, true);
             s.menuHidden = SetMenuVisible(false);
             s.open = true;
             BOW_DEBUG_LOG("[Popup] open considered={} source={}", s.considered.name,
@@ -146,25 +169,27 @@ namespace IntegratedBow::Popup {
             snap.hintClose = L("Popup_Hint_Close", "Close");
         }
 
-        bool ApplyBow(const ConsideredItem& item) {
+        // Spec 007: the item goes into set `set`; on the active set the mirror (chosen bow, preferred arrow) follows.
+        bool ApplyBow(std::size_t set, const ConsideredItem& item) {
             if (item.kind != ConsideredKind::Weapon || !item.base) return false;
             if (!BowState::IsInPlayerInventory(item.base, item.extra)) {
                 BOW_DEBUG_LOG("[Popup] {} is not in the inventory any more", item.name);
                 return false;
             }
             auto* weap = item.base->As<RE::TESObjectWEAP>();
-            if (!weap || !BowState::ChooseBow(weap, item.extra)) return false;
-            BowState::RefreshInventoryListIfOpen();
+            if (!weap || !BowState::BowSets::SetBow(set, weap, item.extra)) return false;
+            // FR-029: the chosen bow's mark moves at once.
+            if (set == BowState::BowSets::Active()) BowState::RefreshInventoryListIfOpen();
             return true;
         }
 
-        bool ApplyAmmo(const ConsideredItem& item) {
+        bool ApplyAmmo(std::size_t set, const ConsideredItem& item) {
             if (item.kind != ConsideredKind::Ammo || !item.base) return false;
             if (!BowState::IsInPlayerInventory(item.base, nullptr)) {
                 BOW_DEBUG_LOG("[Popup] {} is not in the inventory any more", item.name);
                 return false;
             }
-            return BowState::SetPreferredArrow(item.base->As<RE::TESAmmo>());
+            return BowState::BowSets::SetArrow(set, item.base->As<RE::TESAmmo>());
         }
     }
 
@@ -194,10 +219,12 @@ namespace IntegratedBow::Popup {
             return;
         }
         const auto item = BowState::ReadConsidered(ConsiderTarget::Any);
+        // Spec 007 (FR-011): the Quick Choose acts on the active set.
+        const std::size_t set = BowState::BowSets::Active();
         std::string text;
-        if (item.kind == ConsideredKind::Weapon && ApplyBow(item)) {
+        if (item.kind == ConsideredKind::Weapon && ApplyBow(set, item)) {
             text = L("QuickChoose_Bow", "Bow chosen: {}");
-        } else if (item.kind == ConsideredKind::Ammo && ApplyAmmo(item)) {
+        } else if (item.kind == ConsideredKind::Ammo && ApplyAmmo(set, item)) {
             text = L("QuickChoose_Arrow", "Preferred arrow: {}");
         } else {
             BOW_DEBUG_LOG("[QuickChoose] {} -> ignored", item.name);
@@ -241,26 +268,31 @@ namespace IntegratedBow::Popup {
                 ClampCursor();
             }
 
+            RefreshSets(false, false);
             const auto hovered = Hovered(st);
             const bool locked = !BowState::CanChangeChoice();
             snap.open = true;
             snap.cursorX = s.cursor.x;
             snap.cursorY = s.cursor.y;
-            snap.hovered = static_cast<std::uint8_t>(hovered);
+            snap.hoveredSet = static_cast<std::int8_t>(hovered.set);
+            snap.hoveredElement = static_cast<std::uint8_t>(hovered.element);
             snap.locked = locked;
             snap.acceptsBow = !locked && s.bowCandidate.kind == ConsideredKind::Weapon;
             snap.acceptsArrow = !locked && s.ammoCandidate.kind == ConsideredKind::Ammo;
             snap.hintDevice = HintDeviceFor(st);
-            snap.status = StatusText(hovered, locked);
+            snap.status = StatusText(hovered.element, locked);
             FillHints(snap);
         } else if (NowMs() - g_previewAtMs.load(std::memory_order_relaxed) < kPreviewWindowMs) {
             // The HUD tab preview (contract popup-style-ini.md): the popup at its place, nothing to choose.
-            const auto p = Place(st);
+            RefreshSets(true, false);
+            const auto ring = Place(st);
+            const auto bow = ring.pairs[0].bowCenter;
             snap.open = true;
             snap.preview = true;
-            snap.cursorX = p.bowCenter.x;
-            snap.cursorY = p.bowCenter.y;
-            snap.hovered = static_cast<std::uint8_t>(PopupElement::Bow);
+            snap.cursorX = bow.x;
+            snap.cursorY = bow.y;
+            snap.hoveredSet = 0;
+            snap.hoveredElement = static_cast<std::uint8_t>(PopupElement::Bow);
             snap.acceptsBow = true;
             snap.hintDevice = HintDeviceFor(st);
             snap.status = "-";
@@ -285,23 +317,26 @@ namespace IntegratedBow::Popup {
             auto& s = g_state;
             if (!s.open) return true;
             const auto st = Hud::Style::Snapshot();
-            const auto p = Place(st);
-            const auto hovered = Hud::Layout::HitElement(p, st, s.cursor);
-            if (hovered == PopupElement::None) {
-                if (!Hud::Layout::Contains(Hud::Layout::PopupHintsRect(p, p.pxScale), s.cursor)) {
+            const auto ring = Place(st);
+            const auto hit = Hud::Layout::HitRing(ring, st, s.cursor);
+            if (hit.element == PopupElement::None) {
+                if (!Hud::Layout::Contains(Hud::Layout::RingHintsRect(ring), s.cursor)) {
                     Close("click outside");
                     return false;
                 }
                 return true;
             }
+            const char* what = hit.element == PopupElement::Bow ? "bow" : "arrow";
             if (!BowState::CanChangeChoice()) {
-                BOW_DEBUG_LOG("[Popup] choose {} -> locked", hovered == PopupElement::Bow ? "bow" : "arrow");
+                BOW_DEBUG_LOG("[Popup] choose set {} {} -> locked", hit.set + 1, what);
                 return true;
             }
-            const bool changed = hovered == PopupElement::Bow ? ApplyBow(s.bowCandidate) : ApplyAmmo(s.ammoCandidate);
-            BOW_DEBUG_LOG("[Popup] choose {} -> {}", hovered == PopupElement::Bow ? "bow" : "arrow",
-                          changed ? "changed" : "no change");
-            (void)changed;
+            const auto set = static_cast<std::size_t>(hit.set);
+            const bool changed = hit.element == PopupElement::Bow ? ApplyBow(set, s.bowCandidate)
+                                                                  : ApplyAmmo(set, s.ammoCandidate);
+            if (changed) RefreshSets(false, true);
+            BOW_DEBUG_LOG("[Popup] choose set {} {} -> {}", hit.set + 1, what, changed ? "changed" : "no change");
+            (void)what;
             return true;
         }
 
@@ -309,22 +344,25 @@ namespace IntegratedBow::Popup {
             auto& s = g_state;
             if (!s.open) return;
             const auto st = Hud::Style::Snapshot();
-            const auto hovered = Hovered(st);
-            if (hovered == PopupElement::None) return;
+            const auto hit = Hovered(st);
+            if (hit.element == PopupElement::None) return;
+            const char* what = hit.element == PopupElement::Bow ? "bow" : "arrow";
             if (!BowState::CanChangeChoice()) {
-                BOW_DEBUG_LOG("[Popup] clear {} -> locked", hovered == PopupElement::Bow ? "bow" : "arrow");
+                BOW_DEBUG_LOG("[Popup] clear set {} {} -> locked", hit.set + 1, what);
                 return;
             }
+            const auto set = static_cast<std::size_t>(hit.set);
             bool changed = false;
-            if (hovered == PopupElement::Bow) {
-                changed = BowState::ClearChosenBow();
+            if (hit.element == PopupElement::Bow) {
+                changed = BowState::BowSets::ClearBow(set);
                 // FR-029: the mark leaves the bow at once too.
-                if (changed) BowState::RefreshInventoryListIfOpen();
+                if (changed && set == BowState::BowSets::Active()) BowState::RefreshInventoryListIfOpen();
             } else {
-                changed = BowState::SetPreferredArrow(nullptr);
+                changed = BowState::BowSets::ClearArrow(set);
             }
-            BOW_DEBUG_LOG("[Popup] clear {} -> {}", hovered == PopupElement::Bow ? "bow" : "arrow",
-                          changed ? "changed" : "no change");
+            if (changed) RefreshSets(false, true);
+            BOW_DEBUG_LOG("[Popup] clear set {} {} -> {}", hit.set + 1, what, changed ? "changed" : "no change");
+            (void)what;
             (void)changed;
         }
     }

@@ -17,10 +17,12 @@
 #include "Input/ReplayState.h"
 #include "Input/SyntheticInput.h"
 #include "PCH.h"
+#include "State/BowSets.h"
 #include "State/ChosenBow.h"
 #include "State/SessionState.h"
 #include "UI/HudState.h"
 #include "UI/Popup.h"
+#include "UI/Wheel.h"
 
 namespace {
     inline bool IsBowOrCrossbow(const RE::TESObjectWEAP* weap) {
@@ -154,6 +156,46 @@ namespace {
         s_wasPopupOpen = IntegratedBow::Popup::IsOpen();
     }
 
+    // Spec 007 (contract wheel-input.md §1, §2): outside menus, the popup hotkey opens the wheel of bow and arrow sets;
+    // with the wheel open, it takes this frame's input. Its own resolver state, so the inventory's stays untouched; the
+    // activation hotkey stays with the HotkeyDetector, with no new delay (FR-029).
+    void WheelFrame(RE::InputEvent** head, float dt) {
+        static BowInput::OwnerResolverState s_resolver;  // NOSONAR: main thread
+
+        const auto& popupBinding = BowInput::GetPopupBinding();
+        const auto& activationBinding = BowInput::GetActivationBinding();
+        const auto isDown = [](int code) {
+            if (code < 0 || code >= BowInput::kMaxCode) return false;
+            return BowInput::Inputs().down[static_cast<std::size_t>(code)].load(std::memory_order_relaxed);
+        };
+
+        if (IntegratedBow::Wheel::IsOpen()) {
+            (void)BowInput::ResolveOwners(s_resolver, false, dt, popupBinding, activationBinding, isDown);
+            IntegratedBow::Wheel::FilterEvents(head);
+            return;
+        }
+
+        // "Outside menus" includes the player states that block the activation (mounted, dialogue, kill move...).
+        const bool outside = RE::PlayerCharacter::GetSingleton() && !BowInput::InputGate::IsInputBlockedByMenus() &&
+                             !BowInput::IsCaptureModeActive() && !BowInput::InputGate::IsMenuFrameworkWindowOpen();
+        const auto fire = BowInput::ResolveOwners(s_resolver, outside, dt, popupBinding, activationBinding, isDown);
+        if (!outside || !(fire & BowInput::OwnerBit(BowInput::Owner::Popup))) return;
+
+        // A popup hotkey that waited for a longer activation fires on its release: nothing is held, no wheel.
+        const bool kbDown = BowInput::ComboDown(popupBinding.kb, isDown);
+        const bool gpDown = BowInput::ComboDown(popupBinding.gp, isDown);
+        if (!kbDown && !gpDown) return;
+
+        // US3: with the bow mode active, entering or exiting, the shot is cancelled and the mode exits first.
+        const bool consumeAttack = BowInput::BowModeController::Get().ExitForWheel();
+        // Both combos complete in the same frame: the keyboard one (contract §2).
+        IntegratedBow::Wheel::Open(gpDown && !kbDown);
+        if (consumeAttack) IntegratedBow::Wheel::ConsumeAttackButtons();
+        // The activation combo inside the popup one does not enter the bow mode (contract §2).
+        BowInput::GetHotkeyRuntimeMut().suppressUntilReleased = true;
+        IntegratedBow::Wheel::FilterEvents(head);
+    }
+
     // Sends one held inventory event to the menu per frame, as a synthetic event of its own device.
     void ReplayInventoryOutbox() {
         if (const auto ev = BowInput::PopInventoryOutbox(BowInput::GetInventoryHold())) {
@@ -184,8 +226,11 @@ namespace {
                     reinterpret_cast<Fn*>(func)(a_dispatcher, a_events);
                 }
                 BowInput::ProcessBowLogic(dt);
+                // Spec 007: N changes and the set chosen on the wheel while the bow mode was exiting.
+                BowState::BowSets::OnFrame();
                 IntegratedBow::Hud::State::OnFrame();
                 IntegratedBow::Popup::OnFrame(dt);
+                IntegratedBow::Wheel::OnFrame(dt);
                 return;
             }
 
@@ -203,6 +248,7 @@ namespace {
             BowInput::UpdateBowInputState(&head);
             BowInput::HandleCaptureEvents(&head);
             InventoryFrame(&head, dt);
+            WheelFrame(&head, dt);
 
             if (!blocked) {
                 if (player) BowInput::BowModeController::Get().ProcessSpecialEvents(&head, player);
@@ -210,9 +256,11 @@ namespace {
             }
 
             BowInput::ProcessBowLogic(dt);
+            BowState::BowSets::OnFrame();
             // Spec 005: the HUD state, read-only for the bow mode (FR-025).
             IntegratedBow::Hud::State::OnFrame();
             IntegratedBow::Popup::OnFrame(dt);
+            IntegratedBow::Wheel::OnFrame(dt);
             BowInput::DrainBowDeferredEvents();
             ReplayInventoryOutbox();
             head = BowState::detail::FlushSyntheticInput(head);

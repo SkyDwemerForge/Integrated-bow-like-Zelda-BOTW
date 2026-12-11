@@ -13,6 +13,7 @@
 #include "UI/HudStyle.h"
 #include "UI/Popup.h"
 #include "UI/Strings.h"
+#include "UI/Wheel.h"
 
 namespace ImGui = ImGuiMCP;
 using ImGuiMCP::ImVec2;
@@ -295,7 +296,10 @@ namespace IntegratedBow::Hud::Tab {
         ImGui::SeparatorText(L("HUD_Section_Arrows", "Arrows").c_str());
         changed |= ElementBlock("arrows", st.arrow);
 
+        // Sections repeat labels ("Size", "Offset X", "Offset Y", "Scale", colors): each one gets its own ID scope, or
+        // ImGui gives the repeated fields the same ID and their - / + buttons (and color pickers) stop answering.
         ImGui::SeparatorText(L("HUD_Section_Number", "Arrow count").c_str());
+        ImGui::PushID("number");
         changed |= Number(L("HUD_NumberSize", "Size"), st.number.size, Range::kNumberSizeMin, Range::kNumberSizeMax, Step::Whole);
         changed |= Color(L("HUD_NumberColor", "Color"), st.number.color);
         changed |= Color(L("HUD_NumberZeroColor", "Color with no arrows"), st.number.zeroColor);
@@ -310,9 +314,11 @@ namespace IntegratedBow::Hud::Tab {
             changed |= Number(L("HUD_ShadowOffsetY", "Shadow offset Y"), st.number.shadowOffsetY,
                               -Range::kShadowOffsetMax, Range::kShadowOffsetMax, Step::Whole);
         }
+        ImGui::PopID();
 
         // Spec 006: the bow mode hotkey under the bow element.
         ImGui::SeparatorText(L("HUD_Section_ActivationHint", "Bow mode hotkey").c_str());
+        ImGui::PushID("activationHint");
         changed |= Check(L("HUD_ActivationHintEnabled", "Show the bow mode hotkey"), st.activationHint.enabled);
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", L("HUD_ActivationHintEnabled_Tip",
@@ -328,6 +334,7 @@ namespace IntegratedBow::Hud::Tab {
             changed |= Number(L("HUD_ActivationHintOffsetY", "Offset Y"), st.activationHint.offsetY,
                               -Range::kActivationHintOffsetMax, Range::kActivationHintOffsetMax, Step::Whole);
         }
+        ImGui::PopID();
 
         ImGui::SeparatorText(L("HUD_Section_Icons", "Icons").c_str());
         changed |= Color(L("HUD_TintColor", "Tint"), st.iconColor.tintColor);
@@ -358,6 +365,7 @@ namespace IntegratedBow::Hud::Tab {
         // Spec 006 (FR-016, contract popup-style-ini.md): the choose popup. Open: the popup is previewed on screen.
         if (ImGui::CollapsingHeader(L("HUD_Section_Popup", "Choose popup (inventory)").c_str())) {
             Popup::MarkPreview();
+            ImGui::PushID("popup");
             changed |= Number(L("HUD_PopupScale_Label", "Scale"), st.popup.scale, Range::kPopupScaleMin,
                               Range::kPopupScaleMax);
             changed |= Number(L("HUD_PopupOffsetX_Label", "Offset X"), st.popup.offsetX, -Range::kPopupOffsetMax,
@@ -367,6 +375,25 @@ namespace IntegratedBow::Hud::Tab {
             changed |= Color(L("HUD_PopupHighlight_Label", "Highlight"), st.popup.highlightColor);
             changed |= Color(L("HUD_PopupHoverFill_Label", "Hover fill"), st.popup.hoverFillColor);
             changed |= Color(L("HUD_PopupBackdrop_Label", "Backdrop"), st.popup.backdropColor);
+            changed |= Color(L("HUD_PopupActive_Label", "Active set"), st.popup.activeColor);
+            ImGui::PopID();
+        }
+
+        // Spec 007 (contract wheel-style-ini.md, "Aba HUD"): the in-game wheel. Open: the wheel is previewed on screen.
+        if (ImGui::CollapsingHeader(L("HUD_Section_Wheel", "Wheel (in game)").c_str())) {
+            Wheel::MarkPreview();
+            ImGui::PushID("wheel");
+            changed |= Number(L("HUD_WheelScale_Label", "Scale"), st.wheel.scale, Range::kPopupScaleMin,
+                              Range::kPopupScaleMax);
+            changed |= Number(L("HUD_WheelOffsetX_Label", "Offset X"), st.wheel.offsetX, -Range::kPopupOffsetMax,
+                              Range::kPopupOffsetMax, Step::Whole);
+            changed |= Number(L("HUD_WheelOffsetY_Label", "Offset Y"), st.wheel.offsetY, -Range::kPopupOffsetMax,
+                              Range::kPopupOffsetMax, Step::Whole);
+            changed |= Color(L("HUD_WheelActive_Label", "Active set"), st.wheel.activeColor);
+            changed |= Color(L("HUD_WheelHighlight_Label", "Highlight"), st.wheel.highlightColor);
+            changed |= Color(L("HUD_WheelHoverFill_Label", "Hover fill"), st.wheel.hoverFillColor);
+            changed |= Color(L("HUD_WheelBackdrop_Label", "Backdrop"), st.wheel.backdropColor);
+            ImGui::PopID();
         }
 
         ImGui::Spacing();

@@ -23,6 +23,7 @@
 #include "Patchs/SkipEquipController.h"
 #include "State/LoadoutRestore.h"
 #include "State/SessionState.h"
+#include "UI/Wheel.h"
 
 using namespace BowInput::Timing;
 
@@ -191,8 +192,9 @@ namespace BowInput {
             IntegratedBow::GetBowConfig().requireExclusiveHotkeyPatch.load(std::memory_order_relaxed);
 
         const std::uint8_t pendingBefore = g_hotkeyRuntime.exclusivePendingSrc;
-        HotkeyDetector::Tick(player, dt, g_activation, Inputs(), requireExclusive, blocked, ctrl.hotkeyDown,
-                             g_hotkeyRuntime, ctrl);
+        // Spec 007: the activation hotkey does nothing while the wheel is open (Edge Cases).
+        HotkeyDetector::Tick(player, dt, g_activation, Inputs(), requireExclusive,
+                             blocked || IntegratedBow::Wheel::IsOpen(), ctrl.hotkeyDown, g_hotkeyRuntime, ctrl);
 
         if (const std::uint8_t pendingAfter = g_hotkeyRuntime.exclusivePendingSrc;
             pendingBefore != 0 && pendingAfter == 0) {

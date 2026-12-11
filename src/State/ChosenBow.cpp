@@ -10,6 +10,7 @@
 
 #include "Config/Config.h"
 #include "PCH.h"
+#include "State/BowSets.h"
 #include "State/SessionState.h"
 
 namespace BowState {
@@ -460,6 +461,35 @@ namespace BowState {
 #endif
     }
 
+    std::uint16_t EnsureUniqueID(RE::TESBoundObject const* base, RE::ExtraDataList* extra) {
+        return ResolveUniqueID(base, extra);
+    }
+
+    bool IsBowCopyAvailable(std::uint32_t formID, std::uint16_t uniqueID) {
+        if (formID == 0) return false;
+        auto* weap = RE::TESForm::LookupByID<RE::TESObjectWEAP>(formID);
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!weap || !player) return false;
+        auto* base = weap->As<RE::TESBoundObject>();
+
+        const auto counts = player->GetInventoryCounts([base](RE::TESBoundObject& obj) { return &obj == base; });
+        if (const auto it = counts.find(base); it == counts.end() || it->second <= 0) {
+            return false;
+        }
+        if (uniqueID == 0) return true;
+
+        auto const* changes = player->GetInventoryChanges();
+        if (!changes || !changes->entryList) return false;
+        for (auto const* entry : *changes->entryList) {
+            if (!entry || entry->object != base || !entry->extraLists) continue;
+            for (auto* extra : *entry->extraLists) {
+                auto const* xid = extra ? extra->GetByType<RE::ExtraUniqueID>() : nullptr;
+                if (xid && xid->uniqueID == uniqueID) return true;
+            }
+        }
+        return false;
+    }
+
     RE::ExtraDataList* FindAnyInstanceExtraForBase(RE::TESBoundObject const* base) {
         BOW_DEBUG_LOG("[ChosenBow] FindAnyInstanceExtraForBase begin base={}", static_cast<const void*>(base));
 
@@ -802,6 +832,8 @@ namespace BowState {
             cfg.chosenBowFormID.store(formID, std::memory_order_relaxed);
             cfg.chosenBowUniqueID.store(uniqueID, std::memory_order_relaxed);
             cfg.Save();
+            // Spec 007 (research R1): another copy of the same bow; the active set follows it.
+            BowSets::OnMirrorCopyChanged(formID, uniqueID);
             return true;
         }
 
@@ -823,6 +855,7 @@ namespace BowState {
                 cfg.chosenBowFormID.store(bow->GetFormID(), std::memory_order_relaxed);
                 cfg.chosenBowUniqueID.store(uniqueID, std::memory_order_relaxed);
                 cfg.Save();
+                BowSets::OnMirrorCopyChanged(bow->GetFormID(), uniqueID);
             }
 
             // A bow that only exists in the actor's base container has no InventoryChanges entry yet, so no
