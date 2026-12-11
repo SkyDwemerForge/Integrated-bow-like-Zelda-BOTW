@@ -133,8 +133,15 @@ namespace BowInput::EngineObservers {
         // ---- Stage 5: hkbClipGenerator Activate (0x04) and Deactivate (0x07); no Update hook (research R8) -------
 
         void RecordClip(const RE::hkbClipGenerator* a_clip, ClipPhase a_phase) noexcept {
-            if (!ObservationQueue::IsAcceptingPlayerObservations()) return;
+            // Spec 008 (research R2): a clip the graph activates inside a mod graph event (same thread, synchronous)
+            // carries that command's id, so the controller knows its reload clip by id, not by file name.
+            const bool inScope = DeliveryScope::IsActive();
+            if (!inScope && !ObservationQueue::IsAcceptingPlayerObservations()) return;
             Observation obs = MakeObservation(ObservationKind::Clip);
+            if (inScope) {
+                obs.source = ObservationSource::Mod;
+                obs.commandId = DeliveryScope::CurrentCommandId();
+            }
             obs.clipPhase = a_phase;
             obs.text.Assign(a_clip->animationName.c_str());
             ObservationQueue::Get().Push(obs);

@@ -19,6 +19,8 @@ namespace BowInput {
         Blocked,
         Drawn,
         Releasing,
+        // Spec 008: the mod's crossbow reload (reloadStart sent on a new hold of the hotkey).
+        Reloading,
         Cancelling,
     };
 
@@ -53,6 +55,10 @@ namespace BowInput {
         // The release build records the player's observations only while this is true (T030).
         [[nodiscard]] bool WantsObservations() const noexcept;
 
+        // Spec 008 (FR-009, G12): the crossbow is reloading, by the mod (Reloading) or by the game inside the release
+        // clip (gameReloading_). The exit grace period does not run meanwhile.
+        [[nodiscard]] bool IsCrossbowReloading() const noexcept;
+
     private:
         AutoAttackController() = default;
 
@@ -62,6 +68,10 @@ namespace BowInput {
             bool arrowAttach = false;
             bool bowReset = false;
             bool weaponSheathe = false;
+            // Spec 008: the bolt left the crossbow; the reload clip of the mod's reloadStart started / ended.
+            bool arrowRelease = false;
+            bool reloadClipStarted = false;
+            bool reloadClipEnded = false;
         };
 
         void Enter(AutoAttackState next, std::string_view why);
@@ -80,13 +90,23 @@ namespace BowInput {
         void UpdateBlocked(RE::PlayerCharacter* player);
         void UpdateDrawn(RE::PlayerCharacter* player, float dt);
         void UpdateReleasing(RE::PlayerCharacter* player);
+        void UpdateReloading(RE::PlayerCharacter* player);
         void CheckSafetyLimit(RE::PlayerCharacter* player);
+
+        // The Press that starts the draw (with the ammo check). Returns true when it moved to Arming.
+        bool StartArming(RE::PlayerCharacter* player, std::string_view why);
+        // Spec 008: sets reloadDeferred_ and writes the "reload deferred" trace line (contracts/debug-trace.md).
+        void SetReloadDeferred(bool deferred, std::string_view why);
+        // Spec 008 (FR-008): drops the deferred reload when bow mode ended or the crossbow left the right hand.
+        void DiscardStaleReload(RE::PlayerCharacter* player);
 
         // Signals from the game state compared with the last frame (weapon state, attack state, equipping).
         void ReadStateSignals(RE::PlayerCharacter* player);
 
         [[nodiscard]] bool WantsDraw() const;
         [[nodiscard]] static bool IsBowReady(RE::PlayerCharacter* player);
+        // Spec 008 (FR-001, G9): Hold mode with Auto Attack, bow mode active and a crossbow in the right hand.
+        [[nodiscard]] static bool InCrossbowScope(RE::PlayerCharacter* player);
 
         AutoAttackState state_ = AutoAttackState::Idle;
         std::uint32_t commandId_ = 0;
@@ -107,6 +127,26 @@ namespace BowInput {
         bool releaseOwed_ = false;
         // Non-zero while a menu pauses the control (time excluded from the safety limits).
         std::uint64_t blockedSinceMs_ = 0;
+
+        // Spec 008: the last crossbow shot was interrupted after arrowRelease; the reload waits for a new hold.
+        bool reloadDeferred_ = false;
+        // Spec 008: the interruption was already sent for this shot (once per shot, G10).
+        bool interruptSent_ = false;
+        // Spec 008: the graph accepted the interruption of this crossbow shot (decides between a deferred reload and
+        // the game's own reload).
+        bool interruptAccepted_ = false;
+        // Spec 008: command id of the reloadStart in progress, and the clip it started (its Deactivate ends it).
+        std::uint32_t reloadCommandId_ = 0;
+        bool reloadClipSeen_ = false;
+        FixedText reloadClipName_;
+        // Spec 008: arrowAttach of the mod's reload was seen. It comes mid-clip (log of 2026-12-11 20:00: +0.7 s of a
+        // ~2.5 s reload), so it does not end the reload by itself.
+        bool reloadAttached_ = false;
+        // Spec 008 (FR-011): frame of the hold of the hotkey (Idle -> WaitingBow) that asked for the reload.
+        std::uint64_t holdStartFrame_ = 0;
+        // Spec 008 (research R5): Releasing with a crossbow after arrowAttach and no accepted interruption: the game
+        // is reloading inside the release clip. Cleared on every transition.
+        bool gameReloading_ = false;
 
         float holdSecs_ = 0.0f;
         std::uint32_t holdFrames_ = 0;

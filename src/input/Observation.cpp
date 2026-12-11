@@ -216,11 +216,15 @@ namespace BowInput {
                              src, onMain, obs.threadId);
                 break;
             }
-            case ObservationKind::Clip:
-                BOW_TRACE_AT(obs.frame, "clip {} '{}' main={} tid={}",
-                             obs.clipPhase == ClipPhase::Activate ? "activate"sv : "deactivate"sv, obs.text.View(),
+            case ObservationKind::Clip: {
+                // Spec 008: a clip activated inside a mod graph event names its command.
+                const std::string src =
+                    obs.source == ObservationSource::Mod ? fmt::format(" src=mod({})", obs.commandId) : std::string{};
+                BOW_TRACE_AT(obs.frame, "clip {} '{}'{} main={} tid={}",
+                             obs.clipPhase == ClipPhase::Activate ? "activate"sv : "deactivate"sv, obs.text.View(), src,
                              onMain, obs.threadId);
                 break;
+            }
             case ObservationKind::Annotation:
                 BOW_TRACE_AT(obs.frame, "anno '{}' dup={} tid={}", obs.text.View(), obs.duplicate ? 1 : 0, obs.threadId);
                 break;
