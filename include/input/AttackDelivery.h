@@ -75,6 +75,17 @@ namespace BowInput {
         // Action expected for a command: RightAttack/LeftAttack for Press, RightRelease/LeftRelease for Release,
         // nothing for Hold.
         [[nodiscard]] std::string_view ExpectedAction(const AttackCommand& cmd) noexcept;
+
+        // Spec 008 (contracts/graph-events.md): a graph event the mod sends to the player, with its command id.
+        struct GraphCommand {
+            std::uint32_t id = 0;
+            bool accepted = false;
+        };
+
+        // Sends a_event to the player's graph inside a DeliveryScope with a new command id, so the graph hook records
+        // it as src=mod(<id>) and a clip the graph activates synchronously is tagged with the same id. Main path only
+        // (ProcessBowLogic); no AttackBlockHandler and no synthetic input queue (G1).
+        GraphCommand SendGraphEvent(RE::PlayerCharacter* player, std::string_view a_event, std::string_view a_why);
     }
 
     // Next command id: increasing during the session and never 0.

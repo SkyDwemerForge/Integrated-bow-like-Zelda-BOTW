@@ -141,6 +141,8 @@ namespace BowInput {
         PostExitActionState postExitAction_;
         bool releasedOverMenu_ = false;
         bool postExitSignal_ = false;
+        // Spec 008 (FR-009): the grace timer is stopped while the crossbow reloads (only for the trace lines).
+        bool graceHeld_ = false;
 
         void OnKeyPressed(RE::PlayerCharacter* player);
         void OnKeyReleased();
