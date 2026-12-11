@@ -647,7 +647,7 @@ namespace BowState {
                       usedFallback);
     }
 
-    void ClearChosenBow() {
+    bool ClearChosenBow() {
         BOW_DEBUG_LOG("[ChosenBow] ClearChosenBow begin");
 
         auto& st = Get();
@@ -655,6 +655,8 @@ namespace BowState {
 
         BOW_DEBUG_LOG("[ChosenBow] ClearChosenBow current base={} extra={}", static_cast<void*>(st.chosenBow.base),
                       static_cast<void*>(st.chosenBow.extra));
+
+        const bool hadBow = st.chosenBow.base != nullptr || cfg.chosenBowFormID.load(std::memory_order_relaxed) != 0u;
 
         if (st.chosenBow.base && st.chosenBow.extra) {
             RemoveChosenTag(st.chosenBow.base, st.chosenBow.extra);
@@ -666,7 +668,8 @@ namespace BowState {
         cfg.chosenBowUniqueID.store(0u, std::memory_order_relaxed);
         cfg.Save();
 
-        BOW_DEBUG_LOG("[ChosenBow] ClearChosenBow end");
+        BOW_DEBUG_LOG("[ChosenBow] ClearChosenBow end hadBow={}", hadBow);
+        return hadBow;
     }
 
     bool EnsureChosenBowInInventory() {
@@ -836,60 +839,57 @@ namespace BowState {
         return false;
     }
 
-    void SetChosenBow(RE::TESObjectWEAP* bow, RE::ExtraDataList* extra) {
-        BOW_DEBUG_LOG("[ChosenBow] SetChosenBow begin bow={} extra={}", static_cast<void*>(bow),
+    bool ChooseBow(RE::TESObjectWEAP* bow, RE::ExtraDataList* extra) {
+        BOW_DEBUG_LOG("[ChosenBow] ChooseBow begin bow={} extra={}", static_cast<void*>(bow),
                       static_cast<void*>(extra));
 
         auto& st = Get();
         auto& cfg = IntegratedBow::GetBowConfig();
 
         const auto newBase = bow ? bow->As<RE::TESBoundObject>() : nullptr;
+        if (!newBase) return false;
 
-        BOW_DEBUG_LOG("[ChosenBow] SetChosenBow current base={} extra={} newBase={}",
+        BOW_DEBUG_LOG("[ChosenBow] ChooseBow current base={} extra={} newBase={}",
                       static_cast<void*>(st.chosenBow.base), static_cast<void*>(st.chosenBow.extra),
                       static_cast<const void*>(newBase));
 
-        if (st.chosenBow.base) {
-            BOW_DEBUG_LOG("[ChosenBow] SetChosenBow removing existing tags from old base={}",
-                          static_cast<void*>(st.chosenBow.base));
-            RemoveTagFromAnyTaggedInstance(st.chosenBow.base);
+        // Spec 006: no toggle. The same copy (or the same base with no copy given) changes nothing.
+        if (st.chosenBow.base == newBase && (st.chosenBow.extra == extra || !extra)) {
+            BOW_DEBUG_LOG("[ChosenBow] ChooseBow: same bow, no change");
+            return false;
         }
 
-        if (st.chosenBow.base == newBase && st.chosenBow.extra == extra) {
-            BOW_DEBUG_LOG("[ChosenBow] SetChosenBow same selection detected, toggling off");
-
-            st.chosenBow.base = nullptr;
-            st.chosenBow.extra = nullptr;
-            cfg.chosenBowFormID.store(0u, std::memory_order_relaxed);
-            cfg.chosenBowUniqueID.store(0u, std::memory_order_relaxed);
-            cfg.Save();
-            return;
+        if (st.chosenBow.base) {
+            BOW_DEBUG_LOG("[ChosenBow] ChooseBow removing existing tags from old base={}",
+                          static_cast<void*>(st.chosenBow.base));
+            RemoveTagFromAnyTaggedInstance(st.chosenBow.base);
         }
 
         st.chosenBow.base = newBase;
         st.chosenBow.extra = extra;
 
-        BOW_DEBUG_LOG("[ChosenBow] SetChosenBow assigned base={} extra={}", static_cast<void*>(st.chosenBow.base),
+        BOW_DEBUG_LOG("[ChosenBow] ChooseBow assigned base={} extra={}", static_cast<void*>(st.chosenBow.base),
                       static_cast<void*>(st.chosenBow.extra));
 
         if (st.chosenBow.base && !st.chosenBow.extra) {
-            BOW_DEBUG_LOG("[ChosenBow] SetChosenBow no extra supplied, calling EnsureInstanceExtraForBase");
+            BOW_DEBUG_LOG("[ChosenBow] ChooseBow no extra supplied, calling EnsureInstanceExtraForBase");
             st.chosenBow.extra = EnsureInstanceExtraForBase(st.chosenBow.base);
-            BOW_DEBUG_LOG("[ChosenBow] SetChosenBow EnsureInstanceExtraForBase returned extra={}",
+            BOW_DEBUG_LOG("[ChosenBow] ChooseBow EnsureInstanceExtraForBase returned extra={}",
                           static_cast<void*>(st.chosenBow.extra));
         }
 
         const std::uint16_t chosenUniqueID = ResolveUniqueID(st.chosenBow.base, st.chosenBow.extra);
 
-        const auto formID = bow ? bow->GetFormID() : 0u;
-        BOW_DEBUG_LOG("[ChosenBow] SetChosenBow saving chosenBowFormID={:08X}", formID);
+        const auto formID = bow->GetFormID();
+        BOW_DEBUG_LOG("[ChosenBow] ChooseBow saving chosenBowFormID={:08X}", formID);
 
         cfg.chosenBowFormID.store(formID, std::memory_order_relaxed);
         cfg.chosenBowUniqueID.store(chosenUniqueID, std::memory_order_relaxed);
         cfg.Save();
 
-        BOW_DEBUG_LOG("[ChosenBow] SetChosenBow end state base={} extra={}", static_cast<void*>(st.chosenBow.base),
+        BOW_DEBUG_LOG("[ChosenBow] ChooseBow end state base={} extra={}", static_cast<void*>(st.chosenBow.base),
                       static_cast<void*>(st.chosenBow.extra));
+        return true;
     }
 
     RE::TESAmmo* GetPreferredArrow() {
@@ -902,15 +902,39 @@ namespace BowState {
         return ammo;
     }
 
-    void SetPreferredArrow(RE::TESAmmo const* ammo) {
+    bool SetPreferredArrow(RE::TESAmmo const* ammo) {
         auto& cfg = IntegratedBow::GetBowConfig();
         const auto formID = ammo ? ammo->GetFormID() : 0u;
 
         BOW_DEBUG_LOG("[ChosenBow] SetPreferredArrow ammo={} formID={:08X}", static_cast<const void*>(ammo), formID);
 
+        if (cfg.preferredArrowFormID.load(std::memory_order_relaxed) == formID) {
+            BOW_DEBUG_LOG("[ChosenBow] SetPreferredArrow: same ammo, no change");
+            return false;
+        }
+
         cfg.preferredArrowFormID.store(formID, std::memory_order_relaxed);
         cfg.Save();
 
         BOW_DEBUG_LOG("[ChosenBow] SetPreferredArrow saved");
+        return true;
+    }
+
+    bool CanChangeChoice() { return !IsUsingBow() && !IsEquipingBow(); }
+
+    void RefreshInventoryListIfOpen() {
+        auto* tasks = SKSE::GetTaskInterface();
+        if (!tasks) return;
+        tasks->AddTask([] {
+            auto* ui = RE::UI::GetSingleton();
+            if (!ui || !ui->IsMenuOpen(RE::InventoryMenu::MENU_NAME)) return;
+            const auto menu = ui->GetMenu<RE::InventoryMenu>();
+            if (!menu) return;
+            auto* list = menu->GetRuntimeData().itemList;
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!list || !player) return;
+            list->Update(player);
+            BOW_DEBUG_LOG("[ChosenBow] RefreshInventoryListIfOpen: inventory list updated");
+        });
     }
 }

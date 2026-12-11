@@ -56,4 +56,13 @@ namespace IntegratedBow::Hud {
 
         return WheelerIconName{std::string{plugin}, id};
     }
+
+    std::optional<std::string> ParseWheelerKeywordIconName(std::string_view fileName) {
+        constexpr std::string_view kPrefix = "KWD_";
+        constexpr std::string_view kExtension = ".svg";
+
+        if (!StartsWithNoCase(fileName, kPrefix) || !EndsWithNoCase(fileName, kExtension)) return std::nullopt;
+        if (fileName.size() <= kPrefix.size() + kExtension.size()) return std::nullopt;
+        return std::string{fileName.substr(kPrefix.size(), fileName.size() - kPrefix.size() - kExtension.size())};
+    }
 }

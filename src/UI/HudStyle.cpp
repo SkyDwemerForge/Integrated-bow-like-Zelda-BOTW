@@ -26,6 +26,7 @@ namespace IntegratedBow::Hud::Style {
             "TopLeft", "TopCenter", "TopRight", "MiddleLeft", "Center", "MiddleRight", "BottomLeft", "BottomCenter",
             "BottomRight"};
         constexpr std::string_view kShapeNames[kShapeCount] = {"Circle", "Rounded", "Polygon"};
+        constexpr std::string_view kButtonIconsNames[kButtonIconsCount] = {"Keyboard", "Xbox", "PlayStation"};
 
         std::string Trim(std::string_view s) {
             const auto first = s.find_first_not_of(" \t\r\n");
@@ -272,7 +273,13 @@ namespace IntegratedBow::Hud::Style {
         g_style.revision = revision + 1;
     }
 
-    std::filesystem::path FilePath() { return GetThisDllDir() / "IntegratedBow" / "styles.ini"; }
+    std::filesystem::path FilePath() { return GetThisDllDir() / "IntegratedBow_Styles.ini"; }
+
+    namespace {
+        // Where styles.ini lived before (Data/SKSE/Plugins/IntegratedBow/styles.ini). Read only when the new file is
+        // missing; saving always writes FilePath().
+        std::filesystem::path LegacyFilePath() { return GetThisDllDir() / "IntegratedBow" / "styles.ini"; }
+    }
 
     std::filesystem::path ResolveDataPath(const std::string& path) {
         const std::filesystem::path p{path};
@@ -285,8 +292,12 @@ namespace IntegratedBow::Hud::Style {
     void Load() {
         HudStyle st = Defaults();
 
-        const auto path = FilePath();
+        auto path = FilePath();
         std::error_code ec;
+        if (!std::filesystem::exists(path, ec) && std::filesystem::exists(LegacyFilePath(), ec)) {
+            spdlog::info("[HUD] {} not found, reading the old {}", path.string(), LegacyFilePath().string());
+            path = LegacyFilePath();
+        }
         if (!std::filesystem::exists(path, ec)) {
             spdlog::info("[HUD] styles.ini not found ({}), using defaults", path.string());
         } else {
@@ -297,6 +308,7 @@ namespace IntegratedBow::Hud::Style {
             } else {
                 const Reader r{ini};
                 r.Bool("General", "Enabled", st.enabled);
+                r.Enum("General", "ButtonIcons", st.buttonIcons, kButtonIconsNames);
                 r.Flag("General", "ShowAlways", st, VisibilityFlag::Always);
                 r.Flag("General", "ShowBowModeActive", st, VisibilityFlag::BowModeActive);
                 r.Flag("General", "ShowInCombat", st, VisibilityFlag::InCombat);
@@ -334,6 +346,23 @@ namespace IntegratedBow::Hud::Style {
                 r.Byte("Icons", "Alpha", st.iconColor.alpha);
 
                 r.String("Font", "Path", st.font.path);
+
+                // Spec 006: the choose popup.
+                r.Float("Popup", "Scale", st.popup.scale, Range::kPopupScaleMin, Range::kPopupScaleMax);
+                r.Float("Popup", "OffsetX", st.popup.offsetX, -Range::kPopupOffsetMax, Range::kPopupOffsetMax);
+                r.Float("Popup", "OffsetY", st.popup.offsetY, -Range::kPopupOffsetMax, Range::kPopupOffsetMax);
+                r.Color("Popup", "HighlightColor", st.popup.highlightColor);
+                r.Color("Popup", "HoverFillColor", st.popup.hoverFillColor);
+                r.Color("Popup", "BackdropColor", st.popup.backdropColor);
+
+                // Spec 006: the activation hotkey under the bow element.
+                r.Bool("ActivationHint", "Enabled", st.activationHint.enabled);
+                r.Float("ActivationHint", "Scale", st.activationHint.scale, Range::kActivationHintScaleMin,
+                        Range::kActivationHintScaleMax);
+                r.Float("ActivationHint", "OffsetX", st.activationHint.offsetX, -Range::kActivationHintOffsetMax,
+                        Range::kActivationHintOffsetMax);
+                r.Float("ActivationHint", "OffsetY", st.activationHint.offsetY, -Range::kActivationHintOffsetMax,
+                        Range::kActivationHintOffsetMax);
                 spdlog::info("[HUD] styles.ini loaded ({})", path.string());
             }
         }
@@ -350,6 +379,8 @@ namespace IntegratedBow::Hud::Style {
         ini.SetUnicode();
 
         ini.SetValue("General", "Enabled", FormatBool(st.enabled));
+        ini.SetValue("General", "ButtonIcons",
+                     std::string{kButtonIconsNames[static_cast<int>(st.buttonIcons)]}.c_str());
         ini.SetValue("General", "ShowAlways", FormatBool(st.Has(VisibilityFlag::Always)));
         ini.SetValue("General", "ShowBowModeActive", FormatBool(st.Has(VisibilityFlag::BowModeActive)));
         ini.SetValue("General", "ShowInCombat", FormatBool(st.Has(VisibilityFlag::InCombat)));
@@ -385,6 +416,18 @@ namespace IntegratedBow::Hud::Style {
         ini.SetValue("Icons", "Alpha", std::to_string(st.iconColor.alpha).c_str());
 
         ini.SetValue("Font", "Path", st.font.path.c_str());
+
+        ini.SetValue("Popup", "Scale", FormatFloat(st.popup.scale).c_str());
+        ini.SetValue("Popup", "OffsetX", FormatFloat(st.popup.offsetX).c_str());
+        ini.SetValue("Popup", "OffsetY", FormatFloat(st.popup.offsetY).c_str());
+        ini.SetValue("Popup", "HighlightColor", FormatColor(st.popup.highlightColor).c_str());
+        ini.SetValue("Popup", "HoverFillColor", FormatColor(st.popup.hoverFillColor).c_str());
+        ini.SetValue("Popup", "BackdropColor", FormatColor(st.popup.backdropColor).c_str());
+
+        ini.SetValue("ActivationHint", "Enabled", FormatBool(st.activationHint.enabled));
+        ini.SetValue("ActivationHint", "Scale", FormatFloat(st.activationHint.scale).c_str());
+        ini.SetValue("ActivationHint", "OffsetX", FormatFloat(st.activationHint.offsetX).c_str());
+        ini.SetValue("ActivationHint", "OffsetY", FormatFloat(st.activationHint.offsetY).c_str());
 
         const auto path = FilePath();
         std::error_code ec;

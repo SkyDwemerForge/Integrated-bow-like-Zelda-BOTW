@@ -24,12 +24,13 @@ Item_sheathedDelay=S delay (s)
 Item_sheathedDelay_Tip=Time in seconds after releasing the key (in hold mode) for the weapon to be sheathed.
 
 ; ==== Controls tab — Input hotkeys ====
-Item_InputKeys=Input keys (keyboard / mouse / gamepad)
-Item_InputKey1=Input 1
-Item_InputKey2=Input 2
-Item_InputKey3=Input 3
+Item_ActivationHotkey=Bow mode hotkey
+Item_PopupHotkey=Choose popup hotkey (inventory)
+Item_ComboKeyboard=Keyboard / mouse
+Item_ComboGamepad=Gamepad
 Item_InputComboTip=All inputs different from -1 must be held together at the same time.
-Item_InputGeneralTip=Press 'Cap' to capture an input. Supports keyboard, mouse and gamepad. -1 disables.
+Item_InputGeneralTip=Press 'Cap' to capture. Keyboard fields accept keyboard and mouse; gamepad fields accept gamepad buttons only. -1 disables.
+Item_HotkeyConflict=The popup hotkey is the same as the bow mode hotkey on the same device: in the inventory it opens the popup and Quick Choose does not run.
 
 ; ==== HUD tab ====
 HUD_Poly_16=16 sides
@@ -90,6 +91,17 @@ HUD_Shadow=Shadow
 HUD_ShadowColor=Shadow color
 HUD_ShadowOffsetX=Shadow offset X
 HUD_ShadowOffsetY=Shadow offset Y
+HUD_ButtonIcons_Label=Button icons
+HUD_ButtonIcons_Keyboard=Keyboard and mouse
+HUD_ButtonIcons_Xbox=Xbox
+HUD_ButtonIcons_PlayStation=PlayStation
+HUD_ButtonIcons_Tip=The buttons shown in the choose popup and under the bow. Keyboard and mouse shows the keyboard combo; Xbox and PlayStation show the controller combo.
+HUD_Section_ActivationHint=Bow mode hotkey
+HUD_ActivationHintEnabled=Show the bow mode hotkey
+HUD_ActivationHintEnabled_Tip=Shows the key or combo that activates the bow mode under the bow, with the icons chosen in "Button icons".
+HUD_ActivationHintScale=Size
+HUD_ActivationHintOffsetX=Offset X
+HUD_ActivationHintOffsetY=Offset Y
 HUD_Section_Icons=Icons
 HUD_TintColor=Tint
 HUD_TintStrength=Tint strength
@@ -99,8 +111,26 @@ HUD_IconAlpha=Opacity
 HUD_Section_Font=Font
 HUD_FontPath=Font file
 HUD_FontPath_Tip=Relative paths start at the game folder (.\Data\...) or at Data\SKSE\Plugins.
+HUD_Section_Popup=Choose popup (inventory)
+HUD_PopupScale_Label=Scale
+HUD_PopupOffsetX_Label=Offset X
+HUD_PopupOffsetY_Label=Offset Y
+HUD_PopupHighlight_Label=Highlight
+HUD_PopupHoverFill_Label=Hover fill
+HUD_PopupBackdrop_Label=Backdrop
 HUD_RestoreDefaults=Restore defaults
 HUD_RestoreDefaults_Tip=Puts every HUD setting back to its default. Click "Apply changes" to save.
+
+; ==== Choose popup (in game) — hints ====
+Popup_Hint_Choose=Assign
+Popup_Hint_Clear=Remove
+Popup_Hint_Close=Close
+Popup_Hint_NoItem=No item selected
+Popup_Hint_BowModeActive=Leave bow mode to change the bow or arrow
+
+; ==== Quick Choose (in game) ====
+QuickChoose_Bow=Bow chosen: {}
+QuickChoose_Arrow=Preferred arrow: {}
 
 ; ==== Patches tab ====
 Item_HideEquippedJsonPatch=Hide extra equipped items from JSON list

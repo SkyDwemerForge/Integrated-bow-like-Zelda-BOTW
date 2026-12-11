@@ -9,4 +9,8 @@ namespace IntegratedBow::Hud::Drawer {
 
     // Advances the fade and draws, when visible, the bow element and the arrow element with its count.
     void Draw(const HudSnapshot& snapshot, const HudStyle& style, float screenW, float screenH, float dt);
+
+    // Spec 006: the choose popup (US1) over everything, and the Quick Choose message (US3).
+    void DrawPopup(const PopupSnapshot& popup, const HudSnapshot& hud, const HudStyle& style, float screenW,
+                   float screenH);
 }

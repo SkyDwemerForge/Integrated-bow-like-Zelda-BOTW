@@ -1,7 +1,8 @@
 # Contract: arquivo de estilo da HUD
 
-**Arquivo**: `Data/SKSE/Plugins/IntegratedBow/styles.ini` (no repositório:
-`mod resources/SKSE/Plugins/IntegratedBow/styles.ini`). Separado do `IntegratedBow.ini` (FR-015).
+**Arquivo**: `Data/SKSE/Plugins/IntegratedBow_Styles.ini`, ao lado da DLL (no repositório:
+`mod resources/SKSE/Plugins/IntegratedBow_Styles.ini`). Separado do `IntegratedBow.ini` (FR-015). Até 2026-12-11 ficava
+em `Data/SKSE/Plugins/IntegratedBow/styles.ini`; esse caminho antigo só é lido quando o novo não existe.
 
 **Leitura**: no carregamento do plugin (`SKSE_PLUGIN_LOAD`), antes do init do D3D, que acontece antes do `kDataLoaded`. **Escrita**: pelo botão "Apply changes" do menu e pelo "Restore
 defaults" seguido de "Apply changes". O arquivo é gravado inteiro, com todas as chaves, em UTF-8.
@@ -93,14 +94,9 @@ Os valores de `OffsetX`/`OffsetY` são provisórios até a validação da quicks
 ## Pastas de recursos
 
 ```text
-Data/SKSE/Plugins/IntegratedBow/
-├── styles.ini
-└── resources/
-    ├── fonts/FuturaStd-Book.otf
-    └── icons/
-        ├── bow.svg
-        ├── crossbow.svg
-        ├── arrow.svg
-        ├── bolt.svg
-        └── unique/            (vazia no pacote; ver hud-icons.md)
+Data/SKSE/Plugins/
+├── IntegratedBow_Styles.ini
+├── IntegratedBow/resources/fonts/FuturaStd-Book.otf
+└── wheeler/resources/icons/
+    └── bolt.svg               (o único ícone do pacote; bow, crossbow e arrow vêm do Wheeler, ver hud-icons.md)
 ```

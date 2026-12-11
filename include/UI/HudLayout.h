@@ -76,6 +76,82 @@ namespace IntegratedBow::Hud::Layout {
         return p;
     }
 
+    // Spec 006 (FR-006, FR-016): the choose popup. Same relative geometry as the HUD, scaled by the popup scale, its
+    // box centered on the screen and moved by the popup offsets (1080p reference pixels).
+    [[nodiscard]] inline Placement PlacePopup(const HudStyle& st, float screenW, float screenH) {
+        const float ui = UiScale(screenH);
+        const float k = st.scale * st.popup.scale * ui;
+
+        Placement p;
+        p.pxScale = k;
+        p.bowRadius = st.bow.radius * k;
+        p.arrowRadius = st.arrow.radius * k;
+
+        const Vec2 arrowRel{st.arrowOffsetX * p.bowRadius, st.arrowOffsetY * p.bowRadius};
+        const float minX = std::min(-p.bowRadius, arrowRel.x - p.arrowRadius);
+        const float maxX = std::max(p.bowRadius, arrowRel.x + p.arrowRadius);
+        const float minY = std::min(-p.bowRadius, arrowRel.y - p.arrowRadius);
+        const float maxY = std::max(p.bowRadius, arrowRel.y + p.arrowRadius);
+
+        const float boxX = (screenW - (maxX - minX)) * 0.5f + st.popup.offsetX * ui;
+        const float boxY = (screenH - (maxY - minY)) * 0.5f + st.popup.offsetY * ui;
+        p.bowCenter = {boxX - minX, boxY - minY};
+        p.arrowCenter = {p.bowCenter.x + arrowRel.x, p.bowCenter.y + arrowRel.y};
+        return p;
+    }
+
+    enum class PopupElement : std::uint8_t { None = 0, Bow, Arrow };
+
+    // The point is inside an element drawn with style `e` at `c` with radius `radius` (screen pixels).
+    [[nodiscard]] inline bool InsideElement(Vec2 c, float radius, float pxScale, const ElementStyle& e, Vec2 pt) {
+        const float dx = pt.x - c.x;
+        const float dy = pt.y - c.y;
+        switch (e.shape) {
+            case Shape::Rounded: {
+                if (std::abs(dx) > radius || std::abs(dy) > radius) return false;
+                const float r = std::clamp(e.cornerSize * pxScale, 0.f, radius);
+                const float qx = std::abs(dx) - (radius - r);
+                const float qy = std::abs(dy) - (radius - r);
+                if (qx <= 0.f || qy <= 0.f) return true;
+                return qx * qx + qy * qy <= r * r;
+            }
+            case Shape::Polygon: {
+                const auto n = e.polygon.size();
+                if (n < static_cast<std::size_t>(kPolygonMinVertices)) return dx * dx + dy * dy <= radius * radius;
+                bool in = false;
+                for (std::size_t i = 0, j = n - 1; i < n; j = i++) {
+                    const float xi = c.x + e.polygon[i].x * radius;
+                    const float yi = c.y + e.polygon[i].y * radius;
+                    const float xj = c.x + e.polygon[j].x * radius;
+                    const float yj = c.y + e.polygon[j].y * radius;
+                    if (((yi > pt.y) != (yj > pt.y)) && (pt.x < (xj - xi) * (pt.y - yi) / (yj - yi) + xi)) in = !in;
+                }
+                return in;
+            }
+            case Shape::Circle:
+            default:
+                return dx * dx + dy * dy <= radius * radius;
+        }
+    }
+
+    // The popup element under the point. The arrow element is tested first: it wins where both overlap.
+    [[nodiscard]] inline PopupElement HitElement(const Placement& p, const HudStyle& st, Vec2 pt) {
+        if (InsideElement(p.arrowCenter, p.arrowRadius, p.pxScale, st.arrow, pt)) return PopupElement::Arrow;
+        if (InsideElement(p.bowCenter, p.bowRadius, p.pxScale, st.bow, pt)) return PopupElement::Bow;
+        return PopupElement::None;
+    }
+
+    // The band of action hints under the popup: as wide as 5 bow radii, centered on the bow element.
+    [[nodiscard]] inline Rect PopupHintsRect(const Placement& p, float pxScale) {
+        const float top = std::max(p.bowCenter.y + p.bowRadius, p.arrowCenter.y + p.arrowRadius) + 16.f * pxScale;
+        const float halfW = std::max(p.bowRadius * 2.5f, 220.f * pxScale);
+        return {p.bowCenter.x - halfW, top, p.bowCenter.x + halfW, top + 64.f * pxScale};
+    }
+
+    [[nodiscard]] inline bool Contains(const Rect& r, Vec2 pt) noexcept {
+        return pt.x >= r.x0 && pt.x <= r.x1 && pt.y >= r.y0 && pt.y <= r.y1;
+    }
+
     // The icon square inside an element: side `iconSize` x radius, moved by the offsets (fractions of the radius).
     [[nodiscard]] inline Rect IconRect(Vec2 center, float radius, const ElementStyle& e) {
         const float half = e.iconSize * radius * 0.5f;

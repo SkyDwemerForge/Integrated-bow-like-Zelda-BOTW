@@ -18,33 +18,37 @@ namespace BowInput {
             bool pressedEdge{};
         };
 
-        inline bool AnyEnabled(const std::array<int, kMaxComboKeys>& a) {
-            return std::ranges::any_of(a, [](int v) { return v != -1; });
-        }
-
-        inline bool ComboContains(const std::array<int, kMaxComboKeys>& combo, int unifiedCode) {
-            return std::ranges::any_of(combo, [&](int v) { return v == unifiedCode; });
-        }
-
         inline bool IsAllowedExtra(int unifiedCode) {
             if (unifiedCode >= kMouseOffset) return false;
             return unifiedCode == kDIK_W || unifiedCode == kDIK_A || unifiedCode == kDIK_S || unifiedCode == kDIK_D;
         }
 
-        bool ComboDown(const std::array<int, kMaxComboKeys>& combo, const InputState& inputs) {
-            if (!AnyEnabled(combo)) return false;
-            auto enabled = combo | std::views::filter([](int v) { return v != -1; });
-            return std::ranges::all_of(enabled, [&](int v) {
-                if (v < 0 || v >= kMaxCode) return false;
-                return inputs.down[static_cast<std::size_t>(v)].load(std::memory_order_relaxed);
-            });
+        bool KeyDown(const InputState& inputs, int v) {
+            if (v < 0 || v >= kMaxCode) return false;
+            return inputs.down[static_cast<std::size_t>(v)].load(std::memory_order_relaxed);
         }
 
-        bool ComboExclusiveNow(const std::array<int, kMaxComboKeys>& combo, const InputState& inputs) {
-            if (!ComboDown(combo, inputs)) return false;
+        bool ComboDown(const Combo& combo, const InputState& inputs) {
+            return BowInput::ComboDown(combo, [&](int v) { return KeyDown(inputs, v); });
+        }
+
+        // Spec 006: either combo of the binding completes the hotkey.
+        bool BindingDown(const HotkeyBinding& hk, const InputState& inputs) {
+            return ComboDown(hk.kb, inputs) || ComboDown(hk.gp, inputs);
+        }
+
+        // The combo that is complete now: the keyboard one when both are (research R8). Null when neither is.
+        const Combo* CompleteCombo(const HotkeyBinding& hk, const InputState& inputs) {
+            if (ComboDown(hk.kb, inputs)) return &hk.kb;
+            if (ComboDown(hk.gp, inputs)) return &hk.gp;
+            return nullptr;
+        }
+
+        bool ComboExclusiveNow(const HotkeyBinding& hk, const InputState& inputs) {
+            if (!CompleteCombo(hk, inputs)) return false;
             for (int code = 0; code < kMaxCode; ++code) {
                 if (!inputs.down[static_cast<std::size_t>(code)].load(std::memory_order_relaxed)) continue;
-                if (ComboContains(combo, code)) continue;
+                if (BindingContains(hk, code)) continue;
                 if (IsAllowedExtra(code)) continue;
 
                 BOW_DEBUG_LOG("[HotkeyDetector] ComboExclusiveNow: rejected by extra code={}", code);
@@ -53,19 +57,19 @@ namespace BowInput {
             return true;
         }
 
-        bool ComboExclusiveReleaseOk(const std::array<int, kMaxComboKeys>& combo, const InputState& inputs) {
+        bool ComboExclusiveReleaseOk(const HotkeyBinding& hk, const InputState& inputs) {
             for (int code = 0; code < kMaxCode; ++code) {
                 if (!inputs.down[static_cast<std::size_t>(code)].load(std::memory_order_relaxed)) continue;
-                if (ComboContains(combo, code)) continue;
+                if (BindingContains(hk, code)) continue;
                 if (IsAllowedExtra(code)) continue;
                 return false;
             }
             return true;
         }
 
-        inline Snapshot MakeSnapshot(bool prevHotkeyDown, const HotkeyRuntime& rt, const HotkeyConfig& hk,
+        inline Snapshot MakeSnapshot(bool prevHotkeyDown, const HotkeyRuntime& rt, const HotkeyBinding& hk,
                                      const InputState& inputs) {
-            const bool comboNow = ComboDown(hk.bowCombo, inputs);
+            const bool comboNow = BindingDown(hk, inputs);
             return Snapshot{
                 .comboNow = comboNow,
                 .prevAccepted = prevHotkeyDown,
@@ -88,9 +92,9 @@ namespace BowInput {
             return true;
         }
 
-        inline void ArmPendingIfEdge(const Snapshot& s, HotkeyRuntime& rt, const HotkeyConfig& hk,
+        inline void ArmPendingIfEdge(const Snapshot& s, HotkeyRuntime& rt, const HotkeyBinding& hk,
                                      const InputState& inputs) {
-            const bool exclusiveNow = s.pressedEdge && ComboExclusiveNow(hk.bowCombo, inputs);
+            const bool exclusiveNow = s.pressedEdge && ComboExclusiveNow(hk, inputs);
 
             if (exclusiveNow) {
                 rt.exclusivePendingSrc = 1;
@@ -100,7 +104,7 @@ namespace BowInput {
             }
         }
 
-        inline bool ComputeAccepted(const Snapshot& s, HotkeyRuntime& rt, const HotkeyConfig& hk,
+        inline bool ComputeAccepted(const Snapshot& s, HotkeyRuntime& rt, const HotkeyBinding& hk,
                                     const InputState& inputs, bool requireExclusive, float dt) {
             if (!requireExclusive) {
                 BOW_DEBUG_LOG("[HotkeyDetector] ComputeAccepted: non-exclusive path comboNow={}", s.comboNow);
@@ -118,8 +122,7 @@ namespace BowInput {
                 return false;
             }
 
-            const bool stillExcl =
-                s.comboNow ? ComboExclusiveNow(hk.bowCombo, inputs) : ComboExclusiveReleaseOk(hk.bowCombo, inputs);
+            const bool stillExcl = s.comboNow ? ComboExclusiveNow(hk, inputs) : ComboExclusiveReleaseOk(hk, inputs);
 
             BOW_DEBUG_LOG(
                 "[HotkeyDetector] ComputeAccepted: pending active comboNow={} stillExcl={} pendingSrc={} "
@@ -151,7 +154,7 @@ namespace BowInput {
         }
     }
 
-    void HotkeyDetector::Tick(RE::PlayerCharacter* player, float dt, const HotkeyConfig& hk, const InputState& inputs,
+    void HotkeyDetector::Tick(RE::PlayerCharacter* player, float dt, const HotkeyBinding& hk, const InputState& inputs,
                               bool requireExclusive, bool blocked, bool& inOut_hotkeyDown, HotkeyRuntime& rt,
                               IHotkeyCallbacks& cb) {
         if (!player) return;

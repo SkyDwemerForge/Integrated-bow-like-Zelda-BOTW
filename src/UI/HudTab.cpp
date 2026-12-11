@@ -11,6 +11,7 @@
 #include "SKSEMenuFramework.h"
 #include "UI/HudState.h"
 #include "UI/HudStyle.h"
+#include "UI/Popup.h"
 #include "UI/Strings.h"
 
 namespace ImGui = ImGuiMCP;
@@ -240,6 +241,20 @@ namespace IntegratedBow::Hud::Tab {
 
         ImGui::SeparatorText(L("HUD_Section_General", "General").c_str());
         changed |= Check(L("HUD_Enabled", "Show HUD"), st.enabled);
+        // Spec 006: one icon set for the popup's hints and the bow mode hotkey, whatever device is in use.
+        int icons = static_cast<int>(st.buttonIcons);
+        if (ComboOf(L("HUD_ButtonIcons_Label", "Button icons"), icons,
+                    {L("HUD_ButtonIcons_Keyboard", "Keyboard and mouse"), L("HUD_ButtonIcons_Xbox", "Xbox"),
+                     L("HUD_ButtonIcons_PlayStation", "PlayStation")})) {
+            st.buttonIcons = static_cast<ButtonIcons>(std::clamp(icons, 0, kButtonIconsCount - 1));
+            changed = true;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", L("HUD_ButtonIcons_Tip",
+                                      "The buttons shown in the choose popup and under the bow. Keyboard and mouse "
+                                      "shows the keyboard combo; Xbox and PlayStation show the controller combo.")
+                                        .c_str());
+        }
         ImGui::TextDisabled("%s", L("HUD_ShowWhen", "Show when:").c_str());
         changed |= Flag(L("HUD_Show_Always", "Always"), st, VisibilityFlag::Always);
         changed |= Flag(L("HUD_Show_BowMode", "Bow mode is active"), st, VisibilityFlag::BowModeActive);
@@ -296,6 +311,24 @@ namespace IntegratedBow::Hud::Tab {
                               -Range::kShadowOffsetMax, Range::kShadowOffsetMax, Step::Whole);
         }
 
+        // Spec 006: the bow mode hotkey under the bow element.
+        ImGui::SeparatorText(L("HUD_Section_ActivationHint", "Bow mode hotkey").c_str());
+        changed |= Check(L("HUD_ActivationHintEnabled", "Show the bow mode hotkey"), st.activationHint.enabled);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", L("HUD_ActivationHintEnabled_Tip",
+                                      "Shows the key or combo that activates the bow mode under the bow, with the "
+                                      "icons chosen in \"Button icons\".")
+                                        .c_str());
+        }
+        if (st.activationHint.enabled) {
+            changed |= Number(L("HUD_ActivationHintScale", "Size"), st.activationHint.scale,
+                              Range::kActivationHintScaleMin, Range::kActivationHintScaleMax);
+            changed |= Number(L("HUD_ActivationHintOffsetX", "Offset X"), st.activationHint.offsetX,
+                              -Range::kActivationHintOffsetMax, Range::kActivationHintOffsetMax, Step::Whole);
+            changed |= Number(L("HUD_ActivationHintOffsetY", "Offset Y"), st.activationHint.offsetY,
+                              -Range::kActivationHintOffsetMax, Range::kActivationHintOffsetMax, Step::Whole);
+        }
+
         ImGui::SeparatorText(L("HUD_Section_Icons", "Icons").c_str());
         changed |= Color(L("HUD_TintColor", "Tint"), st.iconColor.tintColor);
         changed |= Number(L("HUD_TintStrength", "Tint strength"), st.iconColor.tintStrength, 0.f, 1.f);
@@ -320,6 +353,20 @@ namespace IntegratedBow::Hud::Tab {
             ImGui::SetTooltip("%s", L("HUD_FontPath_Tip",
                                       "Relative paths start at the game folder (.\\Data\\...) or at Data\\SKSE\\Plugins.")
                                         .c_str());
+        }
+
+        // Spec 006 (FR-016, contract popup-style-ini.md): the choose popup. Open: the popup is previewed on screen.
+        if (ImGui::CollapsingHeader(L("HUD_Section_Popup", "Choose popup (inventory)").c_str())) {
+            Popup::MarkPreview();
+            changed |= Number(L("HUD_PopupScale_Label", "Scale"), st.popup.scale, Range::kPopupScaleMin,
+                              Range::kPopupScaleMax);
+            changed |= Number(L("HUD_PopupOffsetX_Label", "Offset X"), st.popup.offsetX, -Range::kPopupOffsetMax,
+                              Range::kPopupOffsetMax, Step::Whole);
+            changed |= Number(L("HUD_PopupOffsetY_Label", "Offset Y"), st.popup.offsetY, -Range::kPopupOffsetMax,
+                              Range::kPopupOffsetMax, Step::Whole);
+            changed |= Color(L("HUD_PopupHighlight_Label", "Highlight"), st.popup.highlightColor);
+            changed |= Color(L("HUD_PopupHoverFill_Label", "Hover fill"), st.popup.hoverFillColor);
+            changed |= Color(L("HUD_PopupBackdrop_Label", "Backdrop"), st.popup.backdropColor);
         }
 
         ImGui::Spacing();

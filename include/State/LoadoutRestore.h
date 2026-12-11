@@ -22,5 +22,8 @@ namespace BowState {
     void RestorePrevWeaponsAndAmmo(RE::PlayerCharacter* player, RE::ActorEquipManager* equipMgr,
                                    IntegratedBowState& st);
 
+    // Spec 006: true while RestorePrevWeaponsAndAmmo runs, so the last-equipped tracker ignores the mod's own equips.
+    [[nodiscard]] bool IsRestoringLoadout() noexcept;
+
     void UpdateDeferredFinalize(RE::PlayerCharacter* player, RE::ActorEquipManager* equipMgr, float dt);
 }

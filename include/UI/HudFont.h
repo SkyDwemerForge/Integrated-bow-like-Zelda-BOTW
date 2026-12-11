@@ -15,8 +15,12 @@ namespace IntegratedBow::Hud::Font {
     // ImGui_ImplDX11_NewFrame: the atlas never changes between NewFrame and Render.
     void RebuildIfNeeded(const HudStyle& style);
 
-    // The number font. Never null after LoadFromStyle.
+    // The number font. Never null after LoadFromStyle. Holds only what the count uses (digits, "-", ".", "k").
     [[nodiscard]] ImFont* NumberFont();
+
+    // Spec 006: the same font file with the Latin, Greek and Cyrillic letters, for the popup's texts, the Quick Choose
+    // message and the activation hint. Built at a fixed size and drawn at any size. Never null after LoadFromStyle.
+    [[nodiscard]] ImFont* TextFont();
 
     // The path of the font in use, or "default" (for the log).
     [[nodiscard]] const char* Describe();

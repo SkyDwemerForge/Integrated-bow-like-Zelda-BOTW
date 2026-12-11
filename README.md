@@ -11,7 +11,33 @@ A single `INTEGRATEDBOW.dll` works on every runtime below. The game edition is d
 
 Players need [SKSE64](https://skse.silverlock.org/) and
 [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444) for their runtime.
-The SKSE Menu Framework and the Dynamic Inventory Icon Injector are optional.
+[Wheeler](https://www.nexusmods.com/skyrimspecialedition/mods/97345) is required: the HUD and the choose popup use its
+icons (`SKSE/Plugins/wheeler/resources/icons`, `icons_custom` and `key`). The SKSE Menu Framework and the Dynamic Inventory Icon Injector are
+optional.
+
+# Choosing the bow and the arrow
+
+The bow mode uses a chosen bow (or crossbow) and, optionally, a preferred arrow (or bolt). Choose them in the
+inventory. Choosing never equips anything.
+
+- **Popup**: hover a bow or an arrow and press the popup hotkey (`H` on the keyboard, `RB + LB` on a controller). A
+  popup shaped like the HUD opens. Left-click the large circle to choose the hovered bow, or the small one to choose
+  the hovered arrow. Right-click a circle to clear it. On a controller, Cross/A chooses, Circle/B clears and
+  Triangle/Y closes. `Esc`, a click outside, the popup hotkey or closing the inventory also close it.
+- **Quick Choose**: hover a bow or an arrow and press the bow mode hotkey (`V`). It is chosen at once, with a short
+  message and a sound.
+- If the hovered item cannot be read (an inventory interface the plugin does not know), the last bow or arrow you
+  equipped is used.
+- While the bow mode is active, the choice cannot change: leave the bow mode first.
+
+Each hotkey has a keyboard/mouse combo and a gamepad combo of up to 3 keys, set in the **Controls** tab of the mod menu
+or in `IntegratedBow.ini` (`[ActivationInput]` and `[PopupInput]`).
+
+**Updating from an older version**: holding the hotkey while equipping no longer chooses the bow, and the bow mode
+hotkey goes back to its default (`V`). Set it again in the Controls tab. The bow and arrow chosen in your saves are
+kept. The style file is now `SKSE/Plugins/IntegratedBow_Styles.ini`; the old `IntegratedBow/styles.ini` is still read
+while the new one is missing. Icons in `IntegratedBow/resources/icons/unique` are no longer read: name them as Wheeler
+custom icons instead (`wheeler/resources/icons_custom/FID_<plugin>_0X<local ID>.svg`).
 
 # HUD
 
@@ -19,24 +45,30 @@ The plugin draws a small HUD with two overlapping elements: a large one with the
 with the arrow's icon and the arrow count above it. It works without the SKSE Menu Framework. The menu only adds a
 **HUD** tab to edit it in game, with a live preview while the tab is open.
 
-**Style**: `Data/SKSE/Plugins/IntegratedBow/styles.ini`. It covers visibility, position, scale, the shape of each
+**Style**: `Data/SKSE/Plugins/IntegratedBow_Styles.ini`, next to the DLL. It covers visibility, position, scale, the shape of each
 element (circle, rounded square or custom polygon), colors, icon tint and the number font. A missing file or key falls
 back to the default, and a bad value is logged to `IntegratedBoW.log` and replaced by its default. Colors are written
 as `0xAABBGGRR`, the same format as Integrated Magics. "Apply changes" in the menu rewrites the file.
 
-**Icons** are SVG files. Use light artwork on a transparent background so the tint works. For the chosen bow and for
-the shown arrow (or crossbow and bolt), the first file that exists and loads is used, in this order. Paths are relative
-to `Data/SKSE/Plugins/`:
+**Bow mode hotkey**: under the bow element the HUD shows the key or combo that activates the bow mode, with Wheeler's
+key icons. **Button icons** in the HUD tab (`[General] ButtonIcons`) picks the icons for this hint and for the choose
+popup: keyboard and mouse (the keyboard combo), Xbox or PlayStation (the controller combo). They stay the same whatever
+device is in use or connected. A key Wheeler has no icon for is drawn as text. It is on by default; its size and
+offsets are in the HUD tab and in the `[ActivationHint]` section of the style file.
+
+**Icons** are Wheeler's SVG icons, so icon packs made for Wheeler (such as WIO) apply to the HUD too. For the chosen
+bow and for the shown arrow (or crossbow and bolt), the first file that exists and loads is used, in this order. Paths
+are relative to `Data/SKSE/Plugins/`:
 
 | # | Path | Example |
 | --- | --- | --- |
-| 1 | `IntegratedBow/resources/icons/unique/<plugin>/<local ID, 8 hex>.svg` | `unique/Skyrim.esm/000139B5.svg` |
-| 2 | `IntegratedBow/resources/icons/unique/<plugin>__<local ID, 8 hex>.svg` | `unique/Skyrim.esm__000139B5.svg` |
-| 3 | `IntegratedBow/resources/icons/unique/<runtime FormID, 8 hex>.svg` (depends on load order) | `unique/000139B5.svg` |
-| 4 | `wheeler/resources/icons_custom/FID_<plugin>_0X<local ID hex>.svg` (Wheeler need not be installed) | `FID_Skyrim.esm_0X0139B5.svg` |
-| 5 | `IntegratedBow/resources/icons/{bow,crossbow,arrow,bolt}.svg` (built-in) | `bow.svg` |
+| 1 | `wheeler/resources/icons_custom/FID_<plugin>_0X<local ID hex>.svg` (the item) | `FID_Skyrim.esm_0X0139B5.svg` |
+| 2 | `wheeler/resources/icons_custom/KWD_<keyword editor ID>.svg` (a keyword of the item) | `KWD_WeapMaterialDaedric.svg` |
+| 3 | `wheeler/resources/icons/{bow,crossbow,arrow,bolt}.svg` (the item's type) | `bow.svg` |
 
-The local ID is the FormID without the plugin index. A file that fails to load is logged and the next one is tried.
+The local ID is the FormID without the plugin index. When several keywords of the item have an icon, the item's first
+keyword (in its record) wins. Wheeler has no bolt icon, so `bolt.svg` is the only icon this mod
+ships, in Wheeler's folder. A custom icon that fails to load is logged and the next one is tried.
 Icons are read when the game starts, so a changed SVG needs a restart. Full rules:
 [`specs/005-bow-hud/contracts/hud-icons.md`](specs/005-bow-hud/contracts/hud-icons.md).
 

@@ -16,6 +16,7 @@
 #include "PCH.h"
 #include "Patchs/HiddenItemsPatch.h"
 #include "Persistence/SaveBowDB.h"
+#include "State/LastEquipped.h"
 #include "UI/HudIcons.h"
 #include "UI/HudRender.h"
 #include "UI/HudState.h"
@@ -114,6 +115,8 @@ namespace {
                 Hooks::Install_Hooks();
                 IntegratedBow::Hud::Icons::IndexWheelerIcons();
                 IntegratedBow::Hud::State::RegisterSinks();
+                // Spec 006: the last bow and arrow the player equipped, for the popup's fallback (FR-002).
+                BowState::RegisterLastEquippedSink();
                 IntegratedBow_UI::Register();
                 HiddenItemsPatch::LoadConfigFile();
                 break;
@@ -282,8 +285,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* skse) {
     IntegratedBow::Hud::Render::Install();
 
     BowInput::SetMode(std::to_underlying(cfg.mode.load(std::memory_order_relaxed)));
-    BowInput::SetCombo(cfg.ScanCode1.load(std::memory_order_relaxed), cfg.ScanCode2.load(std::memory_order_relaxed),
-                       cfg.ScanCode3.load(std::memory_order_relaxed));
+    BowInput::SetBindings(cfg.activation, cfg.popup);
 
     if (const auto mi = SKSE::GetMessagingInterface()) {
         mi->RegisterListener(GlobalMessageHandler);

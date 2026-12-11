@@ -2,18 +2,19 @@
 
 #include <atomic>
 #include <chrono>
-#include <filesystem>
-#include <format>
 #include <string>
 #include <system_error>
 
 #include "Config/Config.h"
+#include "Input/HotkeyCombo.h"
+#include "Input/InputHandler.h"
 #include "PCH.h"
 #include "State/ChosenBow.h"
 #include "State/SessionState.h"
 #include "UI/HudIcons.h"
 #include "UI/HudSnapshot.h"
 #include "UI/HudStyle.h"
+#include "UI/Popup.h"
 
 namespace IntegratedBow::Hud::State {
     namespace {
@@ -107,38 +108,36 @@ namespace IntegratedBow::Hud::State {
             return false;
         }
 
-        // Every per-item icon file that exists, best first (contract hud-icons.md, research R5).
+        // The item's Wheeler custom icons (wheeler/resources/icons_custom), best first: its FID_ file, then the KWD_
+        // files of its keywords in keyword order. No candidate: the type's default icon from wheeler/resources/icons is
+        // drawn (contract hud-icons.md).
         IconKey ResolveIcon(const RE::TESForm* form, [[maybe_unused]] const char* what) {
             IconKey key;
             if (!form) return key;
             key.formID = form->GetFormID();
 
-            const auto uniqueDir = Icons::IconDir() / "unique";
-            std::vector<std::filesystem::path> uniques;
-            if (const auto* file = form->GetFile(0)) {
-                const std::string plugin{file->GetFilename()};
-                const auto local = form->GetLocalFormID();
-                uniques.push_back(uniqueDir / plugin / std::format("{:08X}.svg", local));
-                uniques.push_back(uniqueDir / std::format("{}__{:08X}.svg", plugin, local));
-            }
-            uniques.push_back(uniqueDir / std::format("{:08X}.svg", key.formID));
-
-            for (const auto& path : uniques) {
-                std::error_code ec;
-                if (std::filesystem::is_regular_file(path, ec)) {
-                    key.candidates.push_back({IconSource::Unique, path.string()});
-                }
-            }
             if (const auto* wheeler = Icons::FindWheelerIcon(key.formID)) {
                 key.candidates.push_back({IconSource::Wheeler, *wheeler});
             }
+            for (auto& path : Icons::FindWheelerKeywordIcons(form)) {
+                key.candidates.push_back({IconSource::WheelerKeyword, std::move(path)});
+            }
 
             BOW_DEBUG_LOG("[HUD] icon {}={:08X} source={} candidates={}", what, key.formID,
-                          key.candidates.empty() ? "builtin"
-                          : key.candidates.front().source == IconSource::Unique ? "unique"
-                                                                                : "wheeler",
+                          key.candidates.empty()                                 ? "default"
+                          : key.candidates.front().source == IconSource::Wheeler ? "wheeler FID"
+                                                                                 : "wheeler KWD",
                           key.candidates.size());
             return key;
+        }
+
+        // Spec 006: the activation combo for the hint under the bow element: the keyboard and mouse combo with keyboard
+        // icons, otherwise the controller combo, whatever device is in use. An empty combo draws nothing.
+        void FillActivationHint(HudSnapshot& s, const HudStyle& st) {
+            if (!st.activationHint.enabled) return;
+            const BowInput::HotkeyBinding binding = BowInput::GetActivationBinding();
+            s.activationDevice = Icons::HintDeviceOf(st.buttonIcons);
+            s.activationKeys = s.activationDevice == HintDevice::Keyboard ? binding.kb : binding.gp;
         }
 
         std::int32_t CountInInventory(RE::PlayerCharacter* player, RE::TESAmmo* ammo) {
@@ -213,7 +212,9 @@ namespace IntegratedBow::Hud::State {
             // The count (FR-003, research R7): on a container change of this ammo, when the ammo changes, and every
             // 250 ms as a safety net; only while the HUD is shown.
             const auto now = Clock::now();
-            if (show && (g_countDirty.exchange(false, std::memory_order_relaxed) || now - g_countAt >= kCountRefresh)) {
+            // Spec 006: also while the choose popup is open, which shows the same count.
+            if ((show || Popup::IsOpen()) &&
+                (g_countDirty.exchange(false, std::memory_order_relaxed) || now - g_countAt >= kCountRefresh)) {
                 g_count = CountInInventory(player, ammo);
                 g_countAt = now;
             }
@@ -234,6 +235,7 @@ namespace IntegratedBow::Hud::State {
             s.ammoCount = kPreviewCount;
         }
 
+        FillActivationHint(s, st);
         Snapshot::Publish(s);
     }
 }

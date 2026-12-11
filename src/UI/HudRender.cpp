@@ -111,6 +111,7 @@ namespace IntegratedBow::Hud::Render {
                 const HudStyle style = Style::Snapshot();
                 Font::LoadFromStyle(style);
                 Icons::InitBuiltins(g_device, g_context);
+                Icons::InitButtons();
 
                 g_ready.store(true);
                 spdlog::info("[HUD] graphics ready: {}/4 built-in icons, font {}", Icons::BuiltinCount(),
@@ -140,9 +141,14 @@ namespace IntegratedBow::Hud::Render {
                 const auto [w, h] = QueryBackbufferSize();
                 auto& io = ImGui::GetIO();
                 if (w > 0.f && h > 0.f) io.DisplaySize = {w, h};
+                // Spec 006: the popup's cursor and hit test run on the main thread with this size.
+                Screen::g_w.store(io.DisplaySize.x, std::memory_order_relaxed);
+                Screen::g_h.store(io.DisplaySize.y, std::memory_order_relaxed);
 
                 ImGui::NewFrame();
-                Drawer::Draw(Snapshot::Read(), style, io.DisplaySize.x, io.DisplaySize.y, io.DeltaTime);
+                const HudSnapshot hud = Snapshot::Read();
+                Drawer::Draw(hud, style, io.DisplaySize.x, io.DisplaySize.y, io.DeltaTime);
+                Drawer::DrawPopup(Snapshot::ReadPopup(), hud, style, io.DisplaySize.x, io.DisplaySize.y);
                 ImGui::EndFrame();
                 ImGui::Render();
                 ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

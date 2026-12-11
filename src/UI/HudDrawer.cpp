@@ -3,6 +3,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -33,20 +34,22 @@ namespace IntegratedBow::Hud::Drawer {
             g_alpha = visible ? std::min(target, g_alpha + step) : std::max(target, g_alpha - step);
         }
 
-        // Fill and ring of one element in its shape (research R11).
-        void DrawShape(ImDrawList* dl, Layout::Vec2 c, float radius, float pxScale, const ElementStyle& e,
-                       float alpha) {
-            const ImU32 bg = WithAlpha(e.bgColor, alpha);
-            const ImU32 ring = WithAlpha(e.ringColor, alpha);
-            const float ringWidth = e.ringWidth * pxScale;
-            const bool hasRing = ringWidth > 0.f && ((e.ringColor >> 24) & 0xFFu) != 0;
+        // Fill and ring of one element in its shape (research R11). The colors and ring width can be given, for the
+        // popup's highlight and hover (spec 006).
+        void DrawShapeColored(ImDrawList* dl, Layout::Vec2 c, float radius, float pxScale, const ElementStyle& e,
+                              std::uint32_t fillColor, std::uint32_t ringColor, float ringWidthStyle, float alpha) {
+            const ImU32 bg = WithAlpha(fillColor, alpha);
+            const ImU32 ring = WithAlpha(ringColor, alpha);
+            const float ringWidth = ringWidthStyle * pxScale;
+            const bool hasRing = ringWidth > 0.f && ((ringColor >> 24) & 0xFFu) != 0;
+            const bool hasFill = ((fillColor >> 24) & 0xFFu) != 0;
 
             switch (e.shape) {
                 case Shape::Rounded: {
                     const ImVec2 p0{c.x - radius, c.y - radius};
                     const ImVec2 p1{c.x + radius, c.y + radius};
                     const float rounding = std::clamp(e.cornerSize * pxScale, 0.f, radius);
-                    dl->AddRectFilled(p0, p1, bg, rounding);
+                    if (hasFill) dl->AddRectFilled(p0, p1, bg, rounding);
                     if (hasRing) dl->AddRect(p0, p1, ring, rounding, 0, ringWidth);
                     break;
                 }
@@ -64,7 +67,7 @@ namespace IntegratedBow::Hud::Drawer {
                     centroid.y /= static_cast<float>(pts.size());
                     // A fan from the centroid (Integrated Magics' PolyFill::Triangulate): exact for convex shapes and
                     // for star-like shapes around their center.
-                    for (std::size_t i = 0; i < pts.size(); ++i) {
+                    for (std::size_t i = 0; hasFill && i < pts.size(); ++i) {
                         dl->AddTriangleFilled(centroid, pts[i], pts[(i + 1) % pts.size()], bg);
                     }
                     if (hasRing) {
@@ -74,10 +77,15 @@ namespace IntegratedBow::Hud::Drawer {
                 }
                 case Shape::Circle:
                 default:
-                    dl->AddCircleFilled(ToIm(c), radius, bg);
+                    if (hasFill) dl->AddCircleFilled(ToIm(c), radius, bg);
                     if (hasRing) dl->AddCircle(ToIm(c), radius, ring, 0, ringWidth);
                     break;
             }
+        }
+
+        void DrawShape(ImDrawList* dl, Layout::Vec2 c, float radius, float pxScale, const ElementStyle& e,
+                       float alpha) {
+            DrawShapeColored(dl, c, radius, pxScale, e, e.bgColor, e.ringColor, e.ringWidth, alpha);
         }
 
         void DrawIcon(ImDrawList* dl, const Icons::Image* icon, const Layout::Rect& r, std::uint8_t iconAlpha,
@@ -108,6 +116,76 @@ namespace IntegratedBow::Hud::Drawer {
                 dl->AddText(font, placed.size, sp, WithAlpha(st.number.shadowColor, alpha), text.c_str());
             }
             dl->AddText(font, placed.size, ToIm(placed.topLeft), color, text.c_str());
+        }
+
+        // Spec 006: the activation hotkey (or combo) under the bow element: the Wheeler key icons joined by "+", a key
+        // with no icon as its text in a frame. Centered under the bow element, then moved by the style offsets.
+        void DrawActivationHint(ImDrawList* dl, const HudSnapshot& snap, const HudStyle& st, const Layout::Placement& p,
+                                float alpha) {
+            const auto& hint = st.activationHint;
+            if (!hint.enabled) return;
+            ImFont* font = Font::TextFont();
+            if (!font) return;
+
+            constexpr float kIconPx = 24.f;  // style pixels
+            constexpr float kGapBelow = 6.f;
+            constexpr float kSpacing = 3.f;
+            const float k = p.pxScale * hint.scale;
+            const float iconPx = kIconPx * k;
+            const float textPx = iconPx * 0.55f;
+            const float spacing = kSpacing * k;
+            const float pad = 4.f * k;
+            const char* plus = "+";
+            const float plusW = font->CalcTextSizeA(textPx, FLT_MAX, 0.f, plus).x;
+
+            struct Item {
+                const Icons::Image* icon;
+                std::string text;
+                float width;
+            };
+            std::vector<Item> items;
+            for (const int code : snap.activationKeys) {
+                if (code < 0) continue;
+                if (const auto* icon = Icons::GetKeyIcon(code, snap.activationDevice)) {
+                    items.push_back({icon, {}, iconPx});
+                } else {
+                    auto text = Icons::KeyText(code, snap.activationDevice);
+                    const float w = font->CalcTextSizeA(textPx, FLT_MAX, 0.f, text.c_str()).x + pad * 2.f;
+                    items.push_back({nullptr, std::move(text), std::max(w, iconPx)});
+                }
+            }
+            if (items.empty()) return;
+
+            float total = 0.f;
+            for (const auto& item : items) total += item.width;
+            total += static_cast<float>(items.size() - 1) * (plusW + spacing * 2.f);
+
+            float x = p.bowCenter.x - total * 0.5f + hint.offsetX * p.pxScale;
+            const float y = p.bowCenter.y + p.bowRadius + kGapBelow * p.pxScale + hint.offsetY * p.pxScale;
+            const ImU32 white = WithAlpha(0xFFFFFFFFu, alpha);
+            const ImU32 shadow = WithAlpha(0xC8000000u, alpha);
+            const float textY = y + (iconPx - font->CalcTextSizeA(textPx, FLT_MAX, 0.f, "Ag").y) * 0.5f;
+
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                const auto& item = items[i];
+                if (item.icon) {
+                    dl->AddImage(reinterpret_cast<ImTextureID>(item.icon->srv), {x, y}, {x + iconPx, y + iconPx},
+                                 {0.f, 0.f}, {1.f, 1.f}, white);
+                } else {
+                    dl->AddRectFilled({x, y}, {x + item.width, y + iconPx}, WithAlpha(0xB4000000u, alpha), 4.f * k);
+                    dl->AddRect({x, y}, {x + item.width, y + iconPx}, WithAlpha(0xDCDCDCDCu, alpha), 4.f * k, 0,
+                                std::max(1.f, k));
+                    const float tw = font->CalcTextSizeA(textPx, FLT_MAX, 0.f, item.text.c_str()).x;
+                    dl->AddText(font, textPx, {x + (item.width - tw) * 0.5f, textY}, white, item.text.c_str());
+                }
+                x += item.width;
+                if (i + 1 < items.size()) {
+                    x += spacing;
+                    dl->AddText(font, textPx, {x + 1.f, textY + 1.f}, shadow, plus);
+                    dl->AddText(font, textPx, {x, textY}, white, plus);
+                    x += plusW + spacing;
+                }
+            }
         }
     }
 
@@ -143,5 +221,162 @@ namespace IntegratedBow::Hud::Drawer {
             drawArrow();
             drawBow();
         }
+        DrawActivationHint(dl, snap, st, p, g_alpha);
+    }
+
+    namespace {
+        constexpr std::int64_t kToastShowMs = 2000;
+        constexpr std::int64_t kToastFadeMs = 300;
+        constexpr float kHintTextPx = 20.f;  // at 1080 lines
+
+        std::int64_t SteadyNowMs() {
+            using Clock = std::chrono::steady_clock;
+            return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+        }
+
+        // Text with a shadow, in the HUD font.
+        void Text(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 color, const std::string& s) {
+            dl->AddText(font, size, {pos.x + 1.f, pos.y + 1.f}, IM_COL32(0, 0, 0, 200), s.c_str());
+            dl->AddText(font, size, pos, color, s.c_str());
+        }
+
+        // One action hint: the button icon (or its text) and the action label. Returns its width.
+        float HintWidth(ImFont* font, float textPx, float iconPx, const PopupSnapshot& snap, Icons::ButtonIcon action,
+                        const std::string& label) {
+            float w = iconPx + 6.f;
+            if (!Icons::GetButtonIcon(action, snap.hintDevice)) {
+                w = font->CalcTextSizeA(textPx, FLT_MAX, 0.f, Icons::ButtonFallbackText(action, snap.hintDevice)).x +
+                    10.f;
+            }
+            return w + font->CalcTextSizeA(textPx, FLT_MAX, 0.f, label.c_str()).x;
+        }
+
+        float DrawHint(ImDrawList* dl, ImFont* font, float textPx, float iconPx, ImVec2 pos, const PopupSnapshot& snap,
+                       Icons::ButtonIcon action, const std::string& label) {
+            const float textH = font->CalcTextSizeA(textPx, FLT_MAX, 0.f, "Ag").y;
+            float x = pos.x;
+            if (const auto* icon = Icons::GetButtonIcon(action, snap.hintDevice)) {
+                const float y = pos.y + (textH - iconPx) * 0.5f;
+                dl->AddImage(reinterpret_cast<ImTextureID>(icon->srv), {x, y}, {x + iconPx, y + iconPx});
+                x += iconPx + 6.f;
+            } else {
+                const char* fb = Icons::ButtonFallbackText(action, snap.hintDevice);
+                const float w = font->CalcTextSizeA(textPx, FLT_MAX, 0.f, fb).x;
+                dl->AddRect({x, pos.y - 2.f}, {x + w + 6.f, pos.y + textH + 2.f}, IM_COL32(220, 220, 220, 200), 3.f);
+                dl->AddText(font, textPx, {x + 3.f, pos.y}, IM_COL32(255, 255, 255, 255), fb);
+                x += w + 10.f;
+            }
+            Text(dl, font, textPx, {x, pos.y}, IM_COL32(230, 230, 230, 255), label);
+            return x + font->CalcTextSizeA(textPx, FLT_MAX, 0.f, label.c_str()).x - pos.x;
+        }
+
+        void DrawHints(ImDrawList* dl, const PopupSnapshot& snap, const Layout::Placement& p, float ui) {
+            ImFont* font = Font::TextFont();
+            if (!font) return;
+            const auto band = Layout::PopupHintsRect(p, p.pxScale);
+            const float textPx = kHintTextPx * ui;
+            const float iconPx = textPx * 1.5f;
+            const float gap = 24.f * ui;
+
+            // The item (or the bow mode warning) on the first line.
+            const ImU32 statusColor = snap.locked ? IM_COL32(255, 150, 120, 255) : IM_COL32(255, 255, 255, 255);
+            const float statusW = font->CalcTextSizeA(textPx, FLT_MAX, 0.f, snap.status.c_str()).x;
+            const float midX = (band.x0 + band.x1) * 0.5f;
+            Text(dl, font, textPx, {midX - statusW * 0.5f, band.y0}, statusColor, snap.status);
+
+            // Choose, clear and close on the second line, centered.
+            const float wChoose = HintWidth(font, textPx, iconPx, snap, Icons::ButtonIcon::Choose, snap.hintChoose);
+            const float wClear = HintWidth(font, textPx, iconPx, snap, Icons::ButtonIcon::Clear, snap.hintClear);
+            const float wClose = HintWidth(font, textPx, iconPx, snap, Icons::ButtonIcon::Close, snap.hintClose);
+            float x = midX - (wChoose + wClear + wClose + 2.f * gap) * 0.5f;
+            const float y = band.y0 + textPx * 1.9f;
+            x += DrawHint(dl, font, textPx, iconPx, {x, y}, snap, Icons::ButtonIcon::Choose, snap.hintChoose) + gap;
+            x += DrawHint(dl, font, textPx, iconPx, {x, y}, snap, Icons::ButtonIcon::Clear, snap.hintClear) + gap;
+            DrawHint(dl, font, textPx, iconPx, {x, y}, snap, Icons::ButtonIcon::Close, snap.hintClose);
+        }
+
+        void DrawCursor(ImDrawList* fg, ImVec2 c) {
+            const ImVec2 pts[3] = {{c.x, c.y}, {c.x + 14.f, c.y + 6.f}, {c.x + 6.f, c.y + 14.f}};
+            fg->AddTriangleFilled(pts[0], pts[1], pts[2], IM_COL32(255, 255, 255, 235));
+            fg->AddTriangle(pts[0], pts[1], pts[2], IM_COL32(0, 0, 0, 200), 1.2f);
+        }
+
+        // Spec 006 (R9, FR-018a): the Quick Choose message, at the top of the screen, centered, for 2 s with a fade.
+        void DrawToast(const PopupSnapshot& snap, float screenW, float screenH) {
+            if (snap.toastText.empty() || snap.toastStartMs == 0) return;
+            const auto age = SteadyNowMs() - snap.toastStartMs;
+            if (age < 0 || age >= kToastShowMs) return;
+            const float alpha = age > kToastShowMs - kToastFadeMs
+                                    ? static_cast<float>(kToastShowMs - age) / static_cast<float>(kToastFadeMs)
+                                    : 1.f;
+            ImFont* font = Font::TextFont();
+            if (!font) return;
+
+            const float ui = Layout::UiScale(screenH);
+            const float px = 24.f * ui;
+            const ImVec2 size = font->CalcTextSizeA(px, FLT_MAX, 0.f, snap.toastText.c_str());
+            const float padX = 18.f * ui;
+            const float padY = 10.f * ui;
+            const ImVec2 p0{(screenW - size.x) * 0.5f - padX, 60.f * ui};
+            const ImVec2 p1{p0.x + size.x + padX * 2.f, p0.y + size.y + padY * 2.f};
+
+            ImDrawList* fg = ImGui::GetForegroundDrawList();
+            fg->AddRectFilled(p0, p1, WithAlpha(0xB4000000u, alpha), 6.f * ui);
+            fg->AddRect(p0, p1, WithAlpha(0x96FFFFFFu, alpha), 6.f * ui, 0, 1.f);
+            fg->AddText(font, px, {p0.x + padX, p0.y + padY}, WithAlpha(0xFFFFFFFFu, alpha), snap.toastText.c_str());
+        }
+    }
+
+    void DrawPopup(const PopupSnapshot& snap, const HudSnapshot& hud, const HudStyle& st, float screenW,
+                   float screenH) {
+        if (screenW <= 0.f || screenH <= 0.f) return;
+        DrawToast(snap, screenW, screenH);
+        if (!snap.open) return;
+
+        // The popup is drawn on the foreground list: over the HUD and over the game's menus.
+        ImDrawList* dl = ImGui::GetForegroundDrawList();
+        if (!snap.preview) dl->AddRectFilled({0.f, 0.f}, {screenW, screenH}, st.popup.backdropColor);
+
+        const auto p = Layout::PlacePopup(st, screenW, screenH);
+        const bool anyBow = hud.bowFormID != 0 || hud.preview || snap.preview;
+        const bool anyAmmo = hud.ammoFormID != 0 || hud.preview || snap.preview;
+        const Icons::Image* bowIcon = anyBow ? Icons::Get(hud.bowIcon, Icons::Builtin(hud.bowKind)) : nullptr;
+        const Icons::Image* ammoIcon = anyAmmo ? Icons::Get(hud.ammoIcon, Icons::Builtin(hud.ammoKind)) : nullptr;
+        const auto hovered = static_cast<Layout::PopupElement>(snap.hovered);
+        const float highlightWidth = std::max(st.bow.ringWidth, st.arrow.ringWidth) + 2.f;
+
+        const auto drawBow = [&] {
+            DrawShape(dl, p.bowCenter, p.bowRadius, p.pxScale, st.bow, 1.f);
+            if (hovered == Layout::PopupElement::Bow) {
+                DrawShapeColored(dl, p.bowCenter, p.bowRadius, p.pxScale, st.bow, st.popup.hoverFillColor, 0u, 0.f,
+                                 1.f);
+            }
+            DrawIcon(dl, bowIcon, Layout::IconRect(p.bowCenter, p.bowRadius, st.bow), st.iconColor.alpha, 1.f);
+            if (snap.acceptsBow) {
+                DrawShapeColored(dl, p.bowCenter, p.bowRadius, p.pxScale, st.bow, 0u, st.popup.highlightColor,
+                                 highlightWidth, 1.f);
+            }
+        };
+        const auto drawArrow = [&] {
+            DrawShape(dl, p.arrowCenter, p.arrowRadius, p.pxScale, st.arrow, 1.f);
+            if (hovered == Layout::PopupElement::Arrow) {
+                DrawShapeColored(dl, p.arrowCenter, p.arrowRadius, p.pxScale, st.arrow, st.popup.hoverFillColor, 0u,
+                                 0.f, 1.f);
+            }
+            const auto iconRect = Layout::IconRect(p.arrowCenter, p.arrowRadius, st.arrow);
+            DrawIcon(dl, ammoIcon, iconRect, st.iconColor.alpha, 1.f);
+            if (anyAmmo) DrawCount(dl, hud, st, p, iconRect, true, 1.f);
+            if (snap.acceptsArrow) {
+                DrawShapeColored(dl, p.arrowCenter, p.arrowRadius, p.pxScale, st.arrow, 0u, st.popup.highlightColor,
+                                 highlightWidth, 1.f);
+            }
+        };
+
+        // The arrow element is always on top in the popup: it wins the hit test where both overlap.
+        drawBow();
+        drawArrow();
+
+        DrawHints(dl, snap, p, Layout::UiScale(screenH) * st.popup.scale / 1.6f);
+        if (!snap.preview) DrawCursor(dl, {snap.cursorX, snap.cursorY});
     }
 }

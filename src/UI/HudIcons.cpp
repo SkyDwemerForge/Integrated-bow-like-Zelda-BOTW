@@ -93,16 +93,18 @@ namespace IntegratedBow::Hud::Icons {
         std::map<std::uint32_t, ItemIcon> g_items;        // NOSONAR
         // Runtime FormID -> Wheeler icon path. Built at kDataLoaded, read-only afterward (main thread).
         std::unordered_map<std::uint32_t, std::string> g_wheelerIndex;  // NOSONAR
+        // Lower-cased keyword editor ID -> Wheeler KWD_ icon path. Same lifetime as g_wheelerIndex.
+        std::unordered_map<std::string, std::string> g_wheelerKeywordIndex;  // NOSONAR
 
         bool g_gradeApplied = false;
         IconColorStyle g_grade{};
 
         const char* SourceName(IconSource s) {
             switch (s) {
-                case IconSource::Unique:
-                    return "unique";
                 case IconSource::Wheeler:
                     return "wheeler";
+                case IconSource::WheelerKeyword:
+                    return "wheeler keyword";
                 default:
                     return "builtin";
             }
@@ -204,7 +206,7 @@ namespace IntegratedBow::Hud::Icons {
         }
     }
 
-    std::filesystem::path IconDir() { return GetThisDllDir() / "IntegratedBow" / "resources" / "icons"; }
+    std::filesystem::path IconDir() { return GetThisDllDir() / "wheeler" / "resources" / "icons"; }
 
     void InitBuiltins(ID3D11Device* device, ID3D11DeviceContext* context) {
         g_device = device;
@@ -214,9 +216,289 @@ namespace IntegratedBow::Hud::Icons {
             const auto path = IconDir() / kBuiltinFiles[i];
             DecodedSvg px;
             if (!DecodeSvgFile(path.string().c_str(), kIconPx, px) || !CreateTexture(px, g_builtins[i])) {
-                spdlog::warn("[HUD] built-in icon missing or unreadable: {}", path.string());
+                spdlog::warn("[HUD] default icon missing or unreadable (is Wheeler installed?): {}", path.string());
             }
         }
+    }
+
+    namespace {
+        // [device][action]: keyboard and mouse, Xbox, PlayStation; choose, clear, close. The files come from Wheeler
+        // (a dependency of this mod), in SKSE/Plugins/wheeler/resources/key.
+        constexpr const char* kButtonFiles[3][3] = {
+            {"Mouse_Left_Key_Dark.svg", "Mouse_Right_Key_Dark.svg", "Esc_Key_Dark.svg"},
+            {"XboxSeriesX_A.svg", "XboxSeriesX_B.svg", "XboxSeriesX_Y.svg"},
+            {"PS5_Cross.svg", "PS5_Circle.svg", "PS5_Triangle.svg"},
+        };
+        constexpr const char* kButtonTexts[3][3] = {
+            {"LMB", "RMB", "Esc"},
+            {"A", "B", "Y"},
+            {"X", "O", "/\\"},
+        };
+        constexpr int kButtonPx = 96;
+        std::array<std::array<Image, 3>, 3> g_buttons{};  // NOSONAR
+    }
+
+    void InitButtons() {
+        const auto dir = GetThisDllDir() / "wheeler" / "resources" / "key";
+        int loaded = 0;
+        for (std::size_t d = 0; d < 3; ++d) {
+            for (std::size_t a = 0; a < 3; ++a) {
+                const auto path = dir / kButtonFiles[d][a];
+                DecodedSvg px;
+                if (DecodeSvgFile(path.string().c_str(), kButtonPx, px) && CreateTexture(px, g_buttons[d][a])) {
+                    ++loaded;
+                } else {
+                    spdlog::warn("[Popup] button icon missing or unreadable: {}", path.string());
+                }
+            }
+        }
+        if (loaded == 0) {
+            spdlog::warn("[Popup] no button icon in {}: is Wheeler installed? The popup hints fall back to text",
+                         dir.string());
+        }
+        spdlog::info("[Popup] {}/9 button icons loaded", loaded);
+    }
+
+    const Image* GetButtonIcon(ButtonIcon action, HintDevice device) {
+        const auto& img = g_buttons[static_cast<std::size_t>(device)][static_cast<std::size_t>(action)];
+        return img.valid() ? &img : nullptr;
+    }
+
+    const char* ButtonFallbackText(ButtonIcon action, HintDevice device) {
+        return kButtonTexts[static_cast<std::size_t>(device)][static_cast<std::size_t>(action)];
+    }
+
+    namespace {
+        constexpr int kMouseFirst = 256;
+        constexpr int kGamepadFirst = 266;
+
+        // The Wheeler file name (without "_Key_Dark.svg") of a keyboard scan code (DirectInput), or nullptr.
+        const char* KeyboardIconName(int code) {
+            static constexpr const char* kRow1 = "QWERTYUIOP";  // 0x10..0x19
+            static constexpr const char* kRow2 = "ASDFGHJKL";   // 0x1E..0x26
+            static constexpr const char* kRow3 = "ZXCVBNM";     // 0x2C..0x32
+            static constexpr std::array<const char*, 26> kLetters = {"A", "B", "C", "D", "E", "F", "G", "H", "I",
+                                                                     "J", "K", "L", "M", "N", "O", "P", "Q", "R",
+                                                                     "S", "T", "U", "V", "W", "X", "Y", "Z"};
+            static constexpr std::array<const char*, 10> kDigits = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
+            static constexpr std::array<const char*, 12> kF = {"F1", "F2", "F3", "F4",  "F5",  "F6",
+                                                               "F7", "F8", "F9", "F10", "F11", "F12"};
+            const auto letter = [](char c) { return kLetters[static_cast<std::size_t>(c - 'A')]; };
+
+            if (code >= 0x02 && code <= 0x0A) return kDigits[static_cast<std::size_t>(code - 0x01)];
+            if (code >= 0x10 && code <= 0x19) return letter(kRow1[code - 0x10]);
+            if (code >= 0x1E && code <= 0x26) return letter(kRow2[code - 0x1E]);
+            if (code >= 0x2C && code <= 0x32) return letter(kRow3[code - 0x2C]);
+            if (code >= 0x3B && code <= 0x44) return kF[static_cast<std::size_t>(code - 0x3B)];
+            switch (code) {
+                case 0x01:
+                    return "Esc";
+                case 0x0B:
+                    return "0";
+                case 0x0C:
+                case 0x4A:
+                    return "Minus";
+                case 0x0D:
+                case 0x4E:
+                    return "Plus";
+                case 0x0E:
+                    return "Backspace";
+                case 0x0F:
+                    return "Tab";
+                case 0x1A:
+                    return "Bracket_Left";
+                case 0x1B:
+                    return "Bracket_Right";
+                case 0x1C:
+                case 0x9C:
+                    return "Enter";
+                case 0x1D:
+                case 0x9D:
+                    return "Ctrl";
+                case 0x27:
+                    return "Semicolon";
+                case 0x2A:
+                case 0x36:
+                    return "Shift";
+                case 0x35:
+                case 0xB5:
+                    return "Slash";
+                case 0x37:
+                    return "Asterisk";
+                case 0x38:
+                case 0xB8:
+                    return "Alt";
+                case 0x39:
+                    return "Space";
+                case 0x3A:
+                    return "Caps_Lock";
+                case 0x45:
+                    return "Num_Lock";
+                case 0x57:
+                    return "F11";
+                case 0x58:
+                    return "F12";
+                case 0xC7:
+                    return "Home";
+                case 0xC8:
+                    return "Arrow_Up";
+                case 0xC9:
+                    return "Page_Up";
+                case 0xCB:
+                    return "Arrow_Left";
+                case 0xCD:
+                    return "Arrow_Right";
+                case 0xCF:
+                    return "End";
+                case 0xD0:
+                    return "Arrow_Down";
+                case 0xD1:
+                    return "Page_Down";
+                case 0xD2:
+                    return "Insert";
+                case 0xD3:
+                    return "Del";
+                case 0xDB:
+                case 0xDC:
+                    return "Win";
+                default:
+                    return nullptr;
+            }
+        }
+
+        // The text of a keyboard key with no Wheeler icon.
+        std::string KeyboardText(int code) {
+            if (code >= 0x47 && code <= 0x53) {
+                static constexpr std::array<const char*, 13> kNumpad = {"7", "8", "9", "-", "4", "5", "6",
+                                                                        "+", "1", "2", "3", "0", "."};
+                return std::string{"Num "} + kNumpad[static_cast<std::size_t>(code - 0x47)];
+            }
+            switch (code) {
+                case 0x28:
+                    return "'";
+                case 0x29:
+                    return "~";
+                case 0x2B:
+                    return "\\";
+                case 0x33:
+                    return ",";
+                case 0x34:
+                    return ".";
+                case 0x46:
+                    return "ScrLk";
+                case 0xC5:
+                    return "Pause";
+                default:
+                    break;
+            }
+            if (const char* name = KeyboardIconName(code)) return name;
+            return std::format("Key {}", code);
+        }
+
+        // Gamepad index 0..15 (InputUtil::GamepadIdToIndex): Wheeler file names and texts, Xbox then PlayStation.
+        constexpr std::array<const char*, 16> kXboxFiles = {"XboxSeriesX_Dpad_Up",
+                                                            "XboxSeriesX_Dpad_Down",
+                                                            "XboxSeriesX_Dpad_Left",
+                                                            "XboxSeriesX_Dpad_Right",
+                                                            "XboxSeriesX_Menu",
+                                                            "XboxSeriesX_View",
+                                                            "XboxSeriesX_Left_Stick_Click",
+                                                            "XboxSeriesX_Right_Stick_Click",
+                                                            "XboxSeriesX_LB",
+                                                            "XboxSeriesX_RB",
+                                                            "XboxSeriesX_A",
+                                                            "XboxSeriesX_B",
+                                                            "XboxSeriesX_X",
+                                                            "XboxSeriesX_Y",
+                                                            "XboxSeriesX_LT",
+                                                            "XboxSeriesX_RT"};
+        constexpr std::array<const char*, 16> kPsFiles = {"PS5_Dpad_Up",
+                                                          "PS5_Dpad_Down",
+                                                          "PS5_Dpad_Left",
+                                                          "PS5_Dpad_Right",
+                                                          "PS5_Options_Alt",
+                                                          "PS5_Share_Alt",
+                                                          "PS5_Left_Stick_Click",
+                                                          "PS5_Right_Stick_Click",
+                                                          "PS5_L1",
+                                                          "PS5_R1",
+                                                          "PS5_Cross",
+                                                          "PS5_Circle",
+                                                          "PS5_Square",
+                                                          "PS5_Triangle",
+                                                          "PS5_L2",
+                                                          "PS5_R2"};
+        constexpr std::array<const char*, 16> kXboxTexts = {"Up", "Down", "Left", "Right", "Menu", "View", "LS", "RS",
+                                                            "LB", "RB",   "A",    "B",     "X",    "Y",    "LT", "RT"};
+        constexpr std::array<const char*, 16> kPsTexts = {"Up", "Down", "Left", "Right", "Options", "Share",
+                                                          "L3", "R3",   "L1",   "R1",    "X",       "O",
+                                                          "[]", "/\\",  "L2",   "R2"};
+
+        // Wheeler file names to try for a key, best first. Empty: no icon.
+        std::vector<std::string> KeyIconFiles(int code, HintDevice device) {
+            if (code >= kGamepadFirst && code < kGamepadFirst + 16) {
+                const auto i = static_cast<std::size_t>(code - kGamepadFirst);
+                if (device == HintDevice::PlayStation) return {std::string{kPsFiles[i]} + ".svg"};
+                std::vector<std::string> out{std::string{kXboxFiles[i]} + ".svg"};
+                // Wheeler ships the RT icon as "XboxSeriesX_RTsvg.svg".
+                if (i == 15) out.emplace_back("XboxSeriesX_RTsvg.svg");
+                return out;
+            }
+            if (code >= kMouseFirst && code < kGamepadFirst) {
+                switch (code - kMouseFirst) {
+                    case 0:
+                        return {"Mouse_Left_Key_Dark.svg"};
+                    case 1:
+                        return {"Mouse_Right_Key_Dark.svg"};
+                    case 2:
+                        return {"Mouse_Middle_Key_Dark.svg"};
+                    default:
+                        return {};
+                }
+            }
+            if (const char* name = KeyboardIconName(code)) return {std::string{name} + "_Key_Dark.svg"};
+            return {};
+        }
+
+        // File name -> texture; an invalid Image marks a file that failed, so it is not read again.
+        std::unordered_map<std::string, Image> g_keyIcons;  // NOSONAR
+
+        const Image* LoadKeyIcon(const std::string& file) {
+            if (const auto it = g_keyIcons.find(file); it != g_keyIcons.end()) {
+                return it->second.valid() ? &it->second : nullptr;
+            }
+            auto& img = g_keyIcons[file];
+            const auto path = GetThisDllDir() / "wheeler" / "resources" / "key" / file;
+            DecodedSvg px;
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(path, ec) || !DecodeSvgFile(path.string().c_str(), kButtonPx, px) ||
+                !CreateTexture(px, img)) {
+                BOW_DEBUG_LOG("[HUD] key icon missing or unreadable: {}", path.string());
+                return nullptr;
+            }
+            return &img;
+        }
+    }
+
+    const Image* GetKeyIcon(int code, HintDevice device) {
+        if (!g_device) return nullptr;
+        for (const auto& file : KeyIconFiles(code, device)) {
+            if (const auto* img = LoadKeyIcon(file)) return img;
+        }
+        return nullptr;
+    }
+
+    std::string KeyText(int code, HintDevice device) {
+        if (code >= kGamepadFirst && code < kGamepadFirst + 16) {
+            const auto i = static_cast<std::size_t>(code - kGamepadFirst);
+            return device == HintDevice::PlayStation ? kPsTexts[i] : kXboxTexts[i];
+        }
+        if (code >= kMouseFirst && code < kGamepadFirst) {
+            static constexpr std::array<const char*, 10> kMouse = {"LMB", "RMB", "MMB", "M4",       "M5",
+                                                                   "M6",  "M7",  "M8",  "Wheel Up", "Wheel Down"};
+            return kMouse[static_cast<std::size_t>(code - kMouseFirst)];
+        }
+        return KeyboardText(code);
     }
 
     int BuiltinCount() {
@@ -300,6 +582,7 @@ namespace IntegratedBow::Hud::Icons {
 
     void IndexWheelerIcons() {
         g_wheelerIndex.clear();
+        g_wheelerKeywordIndex.clear();
 
         const auto dir = GetThisDllDir() / "wheeler" / "resources" / "icons_custom";
         std::error_code ec;
@@ -336,6 +619,11 @@ namespace IntegratedBow::Hud::Icons {
 
         std::size_t ignored = 0;
         for (const auto& [lowerName, path] : files) {
+            if (const auto keyword = ParseWheelerKeywordIconName(path.filename().string())) {
+                // Any keyword: whether a bow or an ammo carries it is only known when its icon is resolved.
+                g_wheelerKeywordIndex.try_emplace(ToLowerAscii(*keyword), path.string());
+                continue;
+            }
             const auto name = ParseWheelerIconName(path.filename().string());
             if (!name) {
                 ++ignored;
@@ -356,12 +644,28 @@ namespace IntegratedBow::Hud::Icons {
             g_wheelerIndex.try_emplace(form->GetFormID(), path.string());
         }
 
-        spdlog::info("[HUD] Wheeler icons: {} bow/ammo icons indexed, {} other files ignored ({})",
-                     g_wheelerIndex.size(), ignored, dir.string());
+        spdlog::info("[HUD] Wheeler icons: {} bow/ammo icons and {} keyword icons indexed, {} other files ignored ({})",
+                     g_wheelerIndex.size(), g_wheelerKeywordIndex.size(), ignored, dir.string());
     }
 
     const std::string* FindWheelerIcon(std::uint32_t formID) {
         const auto it = g_wheelerIndex.find(formID);
         return it == g_wheelerIndex.end() ? nullptr : &it->second;
+    }
+
+    std::vector<std::string> FindWheelerKeywordIcons(const RE::TESForm* form) {
+        std::vector<std::string> out;
+        const auto* keywords = form ? form->As<RE::BGSKeywordForm>() : nullptr;
+        if (!keywords || g_wheelerKeywordIndex.empty()) return out;
+
+        for (const auto* keyword : keywords->GetKeywords()) {
+            const char* editorID = keyword ? keyword->GetFormEditorID() : nullptr;
+            if (!editorID || !*editorID) continue;
+            const auto it = g_wheelerKeywordIndex.find(ToLowerAscii(editorID));
+            if (it != g_wheelerKeywordIndex.end() && std::ranges::find(out, it->second) == out.end()) {
+                out.push_back(it->second);
+            }
+        }
+        return out;
     }
 }

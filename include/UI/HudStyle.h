@@ -63,6 +63,12 @@ namespace IntegratedBow::Hud {
         inline constexpr float kNumberOffsetMax = 1.f;
         inline constexpr float kNumberGapMax = 20.f;
         inline constexpr float kShadowOffsetMax = 10.f;
+        inline constexpr float kPopupScaleMin = 0.5f;
+        inline constexpr float kPopupScaleMax = 4.f;
+        inline constexpr float kPopupOffsetMax = 2000.f;
+        inline constexpr float kActivationHintScaleMin = 0.25f;
+        inline constexpr float kActivationHintScaleMax = 4.f;
+        inline constexpr float kActivationHintOffsetMax = 500.f;
     }
 
     struct ElementStyle {
@@ -106,6 +112,33 @@ namespace IntegratedBow::Hud {
         bool operator==(const FontStyle&) const = default;
     };
 
+    // Spec 006 (contract popup-style-ini.md): the choose popup's own settings. Shapes, colors and icons of the elements
+    // come from the HUD style.
+    // Spec 006: the button icons of the popup's hints and of the activation hint, always these, whatever device is in
+    // use. Keyboard shows the keyboard and mouse combos; Xbox and PlayStation show the controller combos.
+    enum class ButtonIcons : std::uint8_t { Keyboard = 0, Xbox, PlayStation };
+    inline constexpr int kButtonIconsCount = 3;
+
+    struct PopupStyle {
+        float scale = 1.6f;
+        float offsetX = 0.f;
+        float offsetY = 0.f;
+        std::uint32_t highlightColor = 0xFF7AD2FFu;  // gold in 0xAABBGGRR
+        std::uint32_t hoverFillColor = 0x40FFFFFFu;
+        std::uint32_t backdropColor = 0x80000000u;
+        bool operator==(const PopupStyle&) const = default;
+    };
+
+    // Spec 006: the icon of the bow mode hotkey (or combo), under the bow element. Offsets in style pixels, from the
+    // default place (centered, a little below the bow element); size relative to the HUD scale.
+    struct ActivationHintStyle {
+        bool enabled = true;
+        float scale = 1.f;
+        float offsetX = 0.f;
+        float offsetY = 0.f;
+        bool operator==(const ActivationHintStyle&) const = default;
+    };
+
     struct HudStyle {
         bool enabled = true;
         std::uint8_t visibility = static_cast<std::uint8_t>(VisibilityFlag::BowModeActive) |
@@ -128,6 +161,9 @@ namespace IntegratedBow::Hud {
         NumberStyle number;
         IconColorStyle iconColor;
         FontStyle font;
+        ButtonIcons buttonIcons = ButtonIcons::Keyboard;
+        PopupStyle popup;
+        ActivationHintStyle activationHint;
 
         // Incremented by every Style::Edit. Not saved.
         std::uint32_t revision = 0;
@@ -157,7 +193,7 @@ namespace IntegratedBow::Hud {
         // Changes the live style under the lock and bumps `revision`.
         void Edit(const std::function<void(HudStyle&)>& fn);
 
-        // Data/SKSE/Plugins/IntegratedBow/styles.ini
+        // Data/SKSE/Plugins/IntegratedBow_Styles.ini, next to the DLL
         [[nodiscard]] std::filesystem::path FilePath();
         // A path read from the ini (the font): absolute as is; relative to the game folder when it exists there,
         // otherwise relative to Data/SKSE/Plugins.

@@ -103,7 +103,7 @@ namespace BowInput {
         bool IsHotkeyButton(RE::INPUT_DEVICE dev, std::uint32_t idCode) {
             const int unified = InputUtil::ToUnifiedIndex(dev, static_cast<int>(idCode));
             if (unified < 0) return false;
-            return std::ranges::any_of(GetHotkeyConfig().bowCombo, [unified](int v) { return v == unified; });
+            return BindingContains(GetActivationBinding(), unified);
         }
 
         [[maybe_unused]] constexpr const char* ButtonName(PostExitButton b) noexcept {

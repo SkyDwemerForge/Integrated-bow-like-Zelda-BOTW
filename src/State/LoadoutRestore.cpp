@@ -17,6 +17,15 @@
 namespace BowState {
     namespace {
 
+        std::atomic_bool g_restoringLoadout{false};  // NOSONAR
+
+        struct ScopedRestoring {
+            ScopedRestoring() { g_restoringLoadout.store(true, std::memory_order_relaxed); }
+            ~ScopedRestoring() { g_restoringLoadout.store(false, std::memory_order_relaxed); }
+            ScopedRestoring(const ScopedRestoring&) = delete;
+            ScopedRestoring& operator=(const ScopedRestoring&) = delete;
+        };
+
         constexpr std::uint64_t kSkipReturnFallbackDisableMs = 1000;
         constexpr std::uint64_t kSkipReturnDisableAfterMs = 200;
 
@@ -168,6 +177,7 @@ namespace BowState {
     void RestorePrevWeaponsAndAmmo(RE::PlayerCharacter* player, RE::ActorEquipManager* equipMgr,
                                    IntegratedBowState& st) {
         if (!player || !equipMgr) return;
+        const ScopedRestoring restoring;
 
         auto const& cfg = IntegratedBow::GetBowConfig();
 
@@ -279,4 +289,6 @@ namespace BowState {
         st.pendingDesiredLeft = nullptr;
         ClearPrevExtraEquipped();
     }
+
+    bool IsRestoringLoadout() noexcept { return g_restoringLoadout.load(std::memory_order_relaxed); }
 }
