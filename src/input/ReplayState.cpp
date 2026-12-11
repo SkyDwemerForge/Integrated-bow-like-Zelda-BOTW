@@ -42,11 +42,17 @@ namespace BowInput {
         rp.userEvent = ev.userEvent;
         rp.valueAboveHalf = ev.value > 0.5f;
 
-        auto* synth = BowState::detail::MakeGenericButtonEvent(RE::INPUT_DEVICE::kMouse, ev.userEvent, ev.rawIdCode,
-                                                               ev.value, ev.heldSecs);
+        auto* synth =
+            BowState::detail::MakeGenericButtonEvent(ev.device, ev.userEvent, ev.rawIdCode, ev.value, ev.heldSecs);
         BowState::detail::EnqueueSyntheticEvent(synth);
 
         return true;
+    }
+
+    void EnqueueReplay(RE::INPUT_DEVICE dev, std::uint32_t rawIdCode, const RE::BSFixedString& userEvent, float value,
+                       float heldSecs) {
+        auto* synth = BowState::detail::MakeGenericButtonEvent(dev, userEvent, rawIdCode, value, heldSecs);
+        BowState::detail::EnqueueSyntheticEvent(synth);
     }
 
     void ResetBowReplayState() noexcept {

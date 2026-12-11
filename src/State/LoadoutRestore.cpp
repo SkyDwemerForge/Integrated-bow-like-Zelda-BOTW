@@ -17,6 +17,15 @@
 namespace BowState {
     namespace {
 
+        std::atomic_bool g_restoringLoadout{false};  // NOSONAR
+
+        struct ScopedRestoring {
+            ScopedRestoring() { g_restoringLoadout.store(true, std::memory_order_relaxed); }
+            ~ScopedRestoring() { g_restoringLoadout.store(false, std::memory_order_relaxed); }
+            ScopedRestoring(const ScopedRestoring&) = delete;
+            ScopedRestoring& operator=(const ScopedRestoring&) = delete;
+        };
+
         constexpr std::uint64_t kSkipReturnFallbackDisableMs = 1000;
         constexpr std::uint64_t kSkipReturnDisableAfterMs = 200;
 
@@ -168,6 +177,7 @@ namespace BowState {
     void RestorePrevWeaponsAndAmmo(RE::PlayerCharacter* player, RE::ActorEquipManager* equipMgr,
                                    IntegratedBowState& st) {
         if (!player || !equipMgr) return;
+        const ScopedRestoring restoring;
 
         auto const& cfg = IntegratedBow::GetBowConfig();
 
@@ -226,11 +236,14 @@ namespace BowState {
             equipMgr->EquipObject(player, leftBase, leftExtra, 1, nullptr, leftExtra == nullptr, false, true, false);
         }
 
+        // Spec 007 (research R6): the bow the mode equipped, not the mirror (the wheel may have changed the active set
+        // since). A state from before the update has no modeBow: fall back to the mirror.
+        const ChosenInstance modeBow = st.modeBow.base ? st.modeBow : st.chosenBow;
+
         // No inventory item replaces the bow (empty hands or only spells): take the bow off explicitly.
-        if (!rightIsItem && !leftIsItem && st.chosenBow.base) {
-            LogEquipCall("restore", false, st.chosenBow.base, st.chosenBow.extra);
-            equipMgr->UnequipObject(player, st.chosenBow.base, st.chosenBow.extra, 1, nullptr, true, true, true, false,
-                                    nullptr);
+        if (!rightIsItem && !leftIsItem && modeBow.base) {
+            LogEquipCall("restore", false, modeBow.base, modeBow.extra);
+            equipMgr->UnequipObject(player, modeBow.base, modeBow.extra, 1, nullptr, true, true, true, false, nullptr);
         }
 
         EquipPrevSpells(player, equipMgr, rightBase, leftBase);
@@ -238,12 +251,14 @@ namespace BowState {
         if (auto* prevAmmo = st.prevAmmo) {
             LogEquipCall("restore", true, prevAmmo, nullptr);
             equipMgr->EquipObject(player, prevAmmo, nullptr, 1, nullptr, true, false, true, false);
-        } else if (auto* preferred = GetPreferredArrow()) {
-            LogEquipCall("restore", false, preferred, nullptr);
-            equipMgr->UnequipObject(player, preferred, nullptr, 1, nullptr, true, true, true, false, nullptr);
+        } else if (auto* modeAmmo = st.modeAmmo) {
+            LogEquipCall("restore", false, modeAmmo, nullptr);
+            equipMgr->UnequipObject(player, modeAmmo, nullptr, 1, nullptr, true, true, true, false, nullptr);
         }
 
         st.prevAmmo = nullptr;
+        st.modeBow = {};
+        st.modeAmmo = nullptr;
         st.isUsingBow = false;
 
         if (st.prevExtraEquipped.empty()) {
@@ -279,4 +294,6 @@ namespace BowState {
         st.pendingDesiredLeft = nullptr;
         ClearPrevExtraEquipped();
     }
+
+    bool IsRestoringLoadout() noexcept { return g_restoringLoadout.load(std::memory_order_relaxed); }
 }

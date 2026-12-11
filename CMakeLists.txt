@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(INTEGRATEDBOW VERSION 1.5.1 LANGUAGES CXX)
+project(INTEGRATEDBOW VERSION 1.7 LANGUAGES CXX)
 
 if(DEFINED ENV{SKYRIM_MODS_FOLDER} AND IS_DIRECTORY "$ENV{SKYRIM_MODS_FOLDER}")
     set(OUTPUT_FOLDER "$ENV{SKYRIM_MODS_FOLDER}/${PROJECT_NAME}")
@@ -39,7 +39,12 @@ target_include_directories(${PROJECT_NAME}
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/SKSEMenuFramework
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/DIII
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/Detours
+        ${CMAKE_CURRENT_SOURCE_DIR}/extern/nanosvg
 )
+
+# Spec 005: the bow HUD draws through its own ImGui context (DX11 + Win32 bindings), like Integrated Magics.
+find_package(imgui CONFIG REQUIRED)
+target_link_libraries(${PROJECT_NAME} PRIVATE imgui::imgui)
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 

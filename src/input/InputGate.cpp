@@ -46,11 +46,13 @@ namespace BowInput {
         return false;
     }
 
+    bool InputGate::IsMenuFrameworkWindowOpen() { return SKSEMenuFramework::IsAnyBlockingWindowOpened(); }
+
     bool InputGate::IsInputBlockedByMenus() {
         auto* ui = RE::UI::GetSingleton();
         if (!ui) return false;
         if (ui->GameIsPaused()) return true;
-        if (SKSEMenuFramework::IsAnyBlockingWindowOpened()) return true;
+        if (IsMenuFrameworkWindowOpen()) return true;
 
         static const RE::BSFixedString inventoryMenu{"InventoryMenu"};
         static const RE::BSFixedString magicMenu{"MagicMenu"};

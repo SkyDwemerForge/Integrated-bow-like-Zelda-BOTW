@@ -7,13 +7,22 @@
 #include "Input/BowTrace.h"
 #include "Input/EngineObservers.h"
 #include "Input/EventFilter.h"
+#include "Input/HotkeyOwnerResolver.h"
+#include "Input/HotkeyRuntime.h"
 #include "Input/InputGate.h"
 #include "Input/InputHandler.h"
+#include "Input/InputState.h"
+#include "Input/InventoryMenuHold.h"
 #include "Input/ModeController.h"
+#include "Input/ReplayState.h"
 #include "Input/SyntheticInput.h"
 #include "PCH.h"
+#include "State/BowSets.h"
 #include "State/ChosenBow.h"
 #include "State/SessionState.h"
+#include "UI/HudState.h"
+#include "UI/Popup.h"
+#include "UI/Wheel.h"
 
 namespace {
     inline bool IsBowOrCrossbow(const RE::TESObjectWEAP* weap) {
@@ -37,26 +46,14 @@ namespace {
                     const bool isBowLike = IsBowOrCrossbow(weap);
                     const bool usingBow = BowState::IsUsingBow();
 
-                    if (isBowLike && !BowState::IsEquipingBow() && !usingBow && BowInput::IsHotkeyDown()) {
-                        BowState::SetChosenBow(weap, a_extraData);
-
-                        return;
-                    }
-
+                    // Spec 006 (FR-026): holding the hotkey while equipping no longer chooses the bow; the popup and
+                    // the Quick Choose do.
                     if (usingBow && !isBowLike) {
                         if (func) {
                             func(a_mgr, a_actor, a_object, a_extraData, a_count, a_slot, a_queueEquip, a_forceEquip,
                                  a_playSounds, a_applyNow);
                         }
                         BowState::SetUsingBow(false);
-
-                        return;
-                    }
-                }
-
-                if (auto ammo = a_object ? a_object->As<RE::TESAmmo>() : nullptr) {
-                    if (BowInput::IsHotkeyDown() && !BowState::IsUsingBow() && !BowState::IsEquipingBow()) {
-                        BowState::SetPreferredArrow(ammo);
 
                         return;
                     }
@@ -115,6 +112,97 @@ namespace {
         static void Install() { Hook::stl::write_detour<UnequipObjectHook>(RELOCATION_ID(37945, 38901)); }
     };
 
+    // Spec 006 (contract popup-input.md, order per frame): in the inventory, the open popup takes the input; with the
+    // popup closed, the keys of the two hotkeys are held back (§2) and the resolver decides which one fires (§3).
+    void InventoryFrame(RE::InputEvent** head, float dt) {
+        static bool s_wasInInventory = false;
+        static bool s_wasPopupOpen = false;
+
+        auto* ui = RE::UI::GetSingleton();
+        const bool inInventory = ui && ui->IsMenuOpen(RE::InventoryMenu::MENU_NAME);
+        const bool menuFramework = BowInput::InputGate::IsMenuFrameworkWindowOpen();
+        const bool capturing = BowInput::IsCaptureModeActive();
+
+        auto& hold = BowInput::GetInventoryHold();
+        auto& resolver = BowInput::GetOwnerResolver();
+        const auto& popupBinding = BowInput::GetPopupBinding();
+        const auto& activationBinding = BowInput::GetActivationBinding();
+        const auto isDown = [](int code) {
+            if (code < 0 || code >= BowInput::kMaxCode) return false;
+            return BowInput::Inputs().down[static_cast<std::size_t>(code)].load(std::memory_order_relaxed);
+        };
+
+        if (inInventory && !menuFramework && !capturing) {
+            if (IntegratedBow::Popup::IsOpen()) {
+                if (!s_wasPopupOpen) BowInput::ClearInventoryHold(hold, "popup open");
+                IntegratedBow::Popup::FilterEvents(head);
+                (void)BowInput::ResolveOwners(resolver, false, dt, popupBinding, activationBinding, isDown);
+            } else {
+                BowInput::FilterInventoryEvents(head, hold);
+                BowInput::TickInventoryHold(dt, hold);
+                const auto fire = BowInput::ResolveOwners(resolver, true, dt, popupBinding, activationBinding, isDown);
+                if (fire & BowInput::OwnerBit(BowInput::Owner::Popup)) {
+                    IntegratedBow::Popup::OnPopupHotkey();
+                } else if (fire & BowInput::OwnerBit(BowInput::Owner::Activation)) {
+                    IntegratedBow::Popup::OnQuickChoose();
+                }
+            }
+        } else {
+            (void)BowInput::ResolveOwners(resolver, false, dt, popupBinding, activationBinding, isDown);
+            if (s_wasInInventory && !inInventory) BowInput::ClearInventoryHold(hold, "inventory closed");
+        }
+
+        s_wasInInventory = inInventory;
+        s_wasPopupOpen = IntegratedBow::Popup::IsOpen();
+    }
+
+    // Spec 007 (contract wheel-input.md §1, §2): outside menus, the popup hotkey opens the wheel of bow and arrow sets;
+    // with the wheel open, it takes this frame's input. Its own resolver state, so the inventory's stays untouched; the
+    // activation hotkey stays with the HotkeyDetector, with no new delay (FR-029).
+    void WheelFrame(RE::InputEvent** head, float dt) {
+        static BowInput::OwnerResolverState s_resolver;  // NOSONAR: main thread
+
+        const auto& popupBinding = BowInput::GetPopupBinding();
+        const auto& activationBinding = BowInput::GetActivationBinding();
+        const auto isDown = [](int code) {
+            if (code < 0 || code >= BowInput::kMaxCode) return false;
+            return BowInput::Inputs().down[static_cast<std::size_t>(code)].load(std::memory_order_relaxed);
+        };
+
+        if (IntegratedBow::Wheel::IsOpen()) {
+            (void)BowInput::ResolveOwners(s_resolver, false, dt, popupBinding, activationBinding, isDown);
+            IntegratedBow::Wheel::FilterEvents(head);
+            return;
+        }
+
+        // "Outside menus" includes the player states that block the activation (mounted, dialogue, kill move...).
+        const bool outside = RE::PlayerCharacter::GetSingleton() && !BowInput::InputGate::IsInputBlockedByMenus() &&
+                             !BowInput::IsCaptureModeActive() && !BowInput::InputGate::IsMenuFrameworkWindowOpen();
+        const auto fire = BowInput::ResolveOwners(s_resolver, outside, dt, popupBinding, activationBinding, isDown);
+        if (!outside || !(fire & BowInput::OwnerBit(BowInput::Owner::Popup))) return;
+
+        // A popup hotkey that waited for a longer activation fires on its release: nothing is held, no wheel.
+        const bool kbDown = BowInput::ComboDown(popupBinding.kb, isDown);
+        const bool gpDown = BowInput::ComboDown(popupBinding.gp, isDown);
+        if (!kbDown && !gpDown) return;
+
+        // US3: with the bow mode active, entering or exiting, the shot is cancelled and the mode exits first.
+        const bool consumeAttack = BowInput::BowModeController::Get().ExitForWheel();
+        // Both combos complete in the same frame: the keyboard one (contract §2).
+        IntegratedBow::Wheel::Open(gpDown && !kbDown);
+        if (consumeAttack) IntegratedBow::Wheel::ConsumeAttackButtons();
+        // The activation combo inside the popup one does not enter the bow mode (contract §2).
+        BowInput::GetHotkeyRuntimeMut().suppressUntilReleased = true;
+        IntegratedBow::Wheel::FilterEvents(head);
+    }
+
+    // Sends one held inventory event to the menu per frame, as a synthetic event of its own device.
+    void ReplayInventoryOutbox() {
+        if (const auto ev = BowInput::PopInventoryOutbox(BowInput::GetInventoryHold())) {
+            BowInput::EnqueueReplay(ev->device, ev->rawIdCode, ev->userEvent, ev->value, ev->heldSecs);
+        }
+    }
+
     struct PollInputDevicesHook {
         using Fn = void(RE::BSTEventSource<RE::InputEvent*>*, RE::InputEvent* const*);
         static inline std::uintptr_t func{0};
@@ -138,6 +226,11 @@ namespace {
                     reinterpret_cast<Fn*>(func)(a_dispatcher, a_events);
                 }
                 BowInput::ProcessBowLogic(dt);
+                // Spec 007: N changes and the set chosen on the wheel while the bow mode was exiting.
+                BowState::BowSets::OnFrame();
+                IntegratedBow::Hud::State::OnFrame();
+                IntegratedBow::Popup::OnFrame(dt);
+                IntegratedBow::Wheel::OnFrame(dt);
                 return;
             }
 
@@ -154,6 +247,8 @@ namespace {
 
             BowInput::UpdateBowInputState(&head);
             BowInput::HandleCaptureEvents(&head);
+            InventoryFrame(&head, dt);
+            WheelFrame(&head, dt);
 
             if (!blocked) {
                 if (player) BowInput::BowModeController::Get().ProcessSpecialEvents(&head, player);
@@ -161,7 +256,13 @@ namespace {
             }
 
             BowInput::ProcessBowLogic(dt);
+            BowState::BowSets::OnFrame();
+            // Spec 005: the HUD state, read-only for the bow mode (FR-025).
+            IntegratedBow::Hud::State::OnFrame();
+            IntegratedBow::Popup::OnFrame(dt);
+            IntegratedBow::Wheel::OnFrame(dt);
             BowInput::DrainBowDeferredEvents();
+            ReplayInventoryOutbox();
             head = BowState::detail::FlushSyntheticInput(head);
 
             RE::InputEvent* const arr[2]{head, nullptr};
@@ -204,13 +305,17 @@ namespace {
 }
 
 namespace Hooks {
+    // Runs at kDataLoaded. The trampoline is reserved earlier, at plugin load (SKSE_PLUGIN_LOAD), because the HUD hooks
+    // (spec 005) are installed there, before the game creates its D3D device.
     void Install_Hooks() {
-        SKSE::AllocTrampoline(64);
         EquipObjectHook::Install();
         UnequipObjectHook::Install();
         PollInputDevicesHook::Install();
         PlayerAnimGraphProcessEventHook::Install();
         // Spec 004: observers of the auto attack pipeline.
         BowInput::EngineObservers::Install();
+
+        auto& trampoline = SKSE::GetTrampoline();
+        spdlog::info("[Hooks] hook space: {} / {} B used", trampoline.allocated_size(), trampoline.capacity());
     }
 }

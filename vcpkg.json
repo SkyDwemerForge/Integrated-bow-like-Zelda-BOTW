@@ -12,7 +12,14 @@
     "directxmath",
     "xbyak",
     "rapidcsv",
-    "jsoncpp"
+    "jsoncpp",
+    {
+      "name": "imgui",
+      "features": ["dx11-binding", "win32-binding", "freetype"]
+    }
+  ],
+  "overrides": [
+    { "name": "imgui", "version": "1.89.1" }
   ],
   "builtin-baseline": "17662e6784f0264e366fb0d9d53181fc2e4ee3dc"
 }

@@ -2,7 +2,9 @@
 #include "Input/HotkeyDetector.h"
 
 namespace BowInput {
-    [[nodiscard]] const HotkeyConfig& GetHotkeyConfig() noexcept;
+    // Spec 006: the bow mode hotkey (activation) and the choose popup hotkey, each with a keyboard and a gamepad combo.
+    [[nodiscard]] const HotkeyBinding& GetActivationBinding() noexcept;
+    [[nodiscard]] const HotkeyBinding& GetPopupBinding() noexcept;
     [[nodiscard]] const HotkeyRuntime& GetHotkeyRuntime() noexcept;
     [[nodiscard]] HotkeyRuntime& GetHotkeyRuntimeMut() noexcept;
 }

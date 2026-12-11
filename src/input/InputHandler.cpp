@@ -11,9 +11,11 @@
 #include "Input/BowTrace.h"
 #include "Input/EngineObservers.h"
 #include "Input/HotkeyDetector.h"
+#include "Input/HotkeyOwnerResolver.h"
 #include "Input/InputGate.h"
 #include "Input/InputState.h"
 #include "Input/InputTiming.h"
+#include "Input/InventoryMenuHold.h"
 #include "Input/ModeController.h"
 #include "Input/Observation.h"
 #include "Input/ReplayState.h"
@@ -21,6 +23,7 @@
 #include "Patchs/SkipEquipController.h"
 #include "State/LoadoutRestore.h"
 #include "State/SessionState.h"
+#include "UI/Wheel.h"
 
 using namespace BowInput::Timing;
 
@@ -66,14 +69,17 @@ namespace BowInput {
 
         struct CaptureState {
             std::atomic_bool requested{false};
+            std::atomic<CaptureDevice> device{CaptureDevice::KeyboardMouse};
             std::atomic_bool modeActive{false};
             std::atomic_int capturedEncoded{-1};
         };
 
-        CaptureState g_capture;                                   // NOSONAR
-        HotkeyConfig g_hotkeyConfig{.bowCombo = {0x2F, -1, -1}};  // NOSONAR
-        HotkeyRuntime g_hotkeyRuntime;                            // NOSONAR
-        constexpr std::pair<int, int> kMouseVKMap[]               // NOSONAR
+        CaptureState g_capture;                                                // NOSONAR
+        HotkeyBinding g_activation{.kb = {0x2F, -1, -1}, .gp = {-1, -1, -1}};  // NOSONAR
+        HotkeyBinding g_popup{.kb = {0x23, -1, -1},
+                              .gp = {GamepadIndexToUnified(9), GamepadIndexToUnified(8), -1}};  // NOSONAR
+        HotkeyRuntime g_hotkeyRuntime;                                                          // NOSONAR
+        constexpr std::pair<int, int> kMouseVKMap[]                                             // NOSONAR
             = {
                 {kMouseOffset + 0, VK_LBUTTON},  {kMouseOffset + 1, VK_RBUTTON},  {kMouseOffset + 2, VK_MBUTTON},
                 {kMouseOffset + 3, VK_XBUTTON1}, {kMouseOffset + 4, VK_XBUTTON2},
@@ -162,7 +168,8 @@ namespace BowInput {
         }
     }
 
-    const HotkeyConfig& GetHotkeyConfig() noexcept { return g_hotkeyConfig; }
+    const HotkeyBinding& GetActivationBinding() noexcept { return g_activation; }
+    const HotkeyBinding& GetPopupBinding() noexcept { return g_popup; }
     const HotkeyRuntime& GetHotkeyRuntime() noexcept { return g_hotkeyRuntime; }
     HotkeyRuntime& GetHotkeyRuntimeMut() noexcept { return g_hotkeyRuntime; }
 
@@ -185,8 +192,9 @@ namespace BowInput {
             IntegratedBow::GetBowConfig().requireExclusiveHotkeyPatch.load(std::memory_order_relaxed);
 
         const std::uint8_t pendingBefore = g_hotkeyRuntime.exclusivePendingSrc;
-        HotkeyDetector::Tick(player, dt, g_hotkeyConfig, Inputs(), requireExclusive, blocked, ctrl.hotkeyDown,
-                             g_hotkeyRuntime, ctrl);
+        // Spec 007: the activation hotkey does nothing while the wheel is open (Edge Cases).
+        HotkeyDetector::Tick(player, dt, g_activation, Inputs(), requireExclusive,
+                             blocked || IntegratedBow::Wheel::IsOpen(), ctrl.hotkeyDown, g_hotkeyRuntime, ctrl);
 
         if (const std::uint8_t pendingAfter = g_hotkeyRuntime.exclusivePendingSrc;
             pendingBefore != 0 && pendingAfter == 0) {
@@ -284,27 +292,43 @@ namespace BowInput {
                       ctrl.Mode().holdMode, ctrl.Mode().smartMode, ctrl.hotkeyDown);
     }
 
-    void SetCombo(int k1, int k2, int k3) {
-        BOW_DEBUG_LOG("[InputHandler] SetCombo: before oldCombo=({}, {}, {}) newCombo=({}, {}, {})",
-                      g_hotkeyConfig.bowCombo[0], g_hotkeyConfig.bowCombo[1], g_hotkeyConfig.bowCombo[2], k1, k2, k3);
+    namespace {
+        HotkeyBinding ToBinding(const IntegratedBow::ComboConfig& c) {
+            HotkeyBinding b;
+            const auto kb = c.Kb();
+            const auto gp = c.Gp();
+            for (std::size_t i = 0; i < 3; ++i) {
+                b.kb[i] = SanitizeKb(kb[i]);
+                b.gp[i] = GamepadIndexToUnified(SanitizeGpIndex(gp[i]));
+            }
+            return b;
+        }
+    }
 
-        g_hotkeyConfig.bowCombo = {k1, k2, k3};
+    void SetBindings(const IntegratedBow::ComboConfig& activation, const IntegratedBow::ComboConfig& popup) {
+        g_activation = ToBinding(activation);
+        g_popup = ToBinding(popup);
+
         auto& ctrl = BowModeController::Get();
         ctrl.hotkeyDown = false;
         g_hotkeyRuntime.prevRawComboDown = false;
         g_hotkeyRuntime.exclusivePendingSrc = 0;
         g_hotkeyRuntime.exclusivePendingTimer = 0.0f;
+        // Spec 006: the inventory hold and the owner resolver start over with the new combos (T017, T018).
+        ClearInventoryHold(GetInventoryHold(), "bindings changed");
+        ResetOwners(GetOwnerResolver());
 
         BOW_DEBUG_LOG(
-            "[InputHandler] SetCombo: after combo=({}, {}, {}) hotkeyDown={} prevRawComboDown={} pendingSrc={} "
-            "pendingTimer={}",
-            g_hotkeyConfig.bowCombo[0], g_hotkeyConfig.bowCombo[1], g_hotkeyConfig.bowCombo[2], ctrl.hotkeyDown,
-            g_hotkeyRuntime.prevRawComboDown, static_cast<int>(g_hotkeyRuntime.exclusivePendingSrc),
-            g_hotkeyRuntime.exclusivePendingTimer);
+            "[InputHandler] SetBindings: activation kb=({}, {}, {}) gp=({}, {}, {}) popup kb=({}, {}, {}) "
+            "gp=({}, {}, {})",
+            g_activation.kb[0], g_activation.kb[1], g_activation.kb[2], g_activation.gp[0], g_activation.gp[1],
+            g_activation.gp[2], g_popup.kb[0], g_popup.kb[1], g_popup.kb[2], g_popup.gp[0], g_popup.gp[1],
+            g_popup.gp[2]);
     }
 
-    void RequestHotkeyCapture() {
-        BOW_DEBUG_LOG("[InputHandler] RequestHotkeyCapture: requested");
+    void RequestHotkeyCapture(CaptureDevice dev) {
+        BOW_DEBUG_LOG("[InputHandler] RequestHotkeyCapture: requested device={}", static_cast<int>(dev));
+        g_capture.device.store(dev, std::memory_order_relaxed);
         g_capture.requested.store(true, std::memory_order_relaxed);
         g_capture.capturedEncoded.store(-1, std::memory_order_relaxed);
     }
@@ -335,8 +359,6 @@ namespace BowInput {
         }
         return -1;
     }
-
-    bool IsHotkeyDown() { return BowModeController::Get().hotkeyDown; }
 
     bool IsUnequipAllowed() noexcept { return BowModeController::Get().allowUnequip.load(std::memory_order_relaxed); }
 
@@ -382,16 +404,21 @@ namespace BowInput {
             BOW_DEBUG_LOG("[InputHandler] HandleCaptureEvents: raw button dev={} rawCode={}", static_cast<int>(dev),
                           code);
 
-            if (dev == RE::INPUT_DEVICE::kGamepad) {
-                code = InputUtil::GamepadIdToIndex(code);
-                if (code < 0) continue;
-                code = kGamepadOffset + code;
-            } else if (dev == RE::INPUT_DEVICE::kMouse) {
-                if (code < 0 || code >= 10) continue;
-                code = kMouseOffset + code;
-            }
+            // Spec 006 (FR-022a): an input of the other device is ignored; the capture keeps waiting.
+            const bool wantGamepad = g_capture.device.load(std::memory_order_relaxed) == CaptureDevice::Gamepad;
+            if ((dev == RE::INPUT_DEVICE::kGamepad) != wantGamepad) continue;
 
-            if (code < 0 || code >= kMaxCode) continue;
+            if (dev == RE::INPUT_DEVICE::kGamepad) {
+                code = InputUtil::GamepadIdToIndex(code);  // the ini stores the index (contract config-ini.md)
+                if (code < 0) continue;
+            } else if (dev == RE::INPUT_DEVICE::kMouse) {
+                if (code < 0 || code >= 8) continue;  // 8 and 9 are the wheel
+                code = kMouseOffset + code;
+            } else if (dev == RE::INPUT_DEVICE::kKeyboard) {
+                if (code < 0 || code > kKeyboardCodeMax) continue;
+            } else {
+                continue;
+            }
 
             BOW_DEBUG_LOG("[InputHandler] HandleCaptureEvents: captured unifiedCode={}", code);
 

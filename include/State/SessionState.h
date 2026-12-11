@@ -19,6 +19,10 @@ namespace BowState {
 
     struct IntegratedBowState {
         ChosenInstance chosenBow{};
+        // Spec 007 (research R6): the bow and the preferred ammo EnterBowMode equipped (modeAmmo = nullptr when the
+        // preferred ammo was not equipped). The restore unequips these, then clears them.
+        ChosenInstance modeBow{};
+        RE::TESAmmo* modeAmmo{nullptr};
         ChosenInstance prevRight{};
         ChosenInstance prevLeft{};
         RE::FormID prevRightFormID{0};
