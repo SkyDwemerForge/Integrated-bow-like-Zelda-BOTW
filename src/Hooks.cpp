@@ -3,6 +3,9 @@
 #include <type_traits>
 
 #include "HookUtil.hpp"
+#include "Input/AttackDelivery.h"
+#include "Input/BowTrace.h"
+#include "Input/EngineObservers.h"
 #include "Input/EventFilter.h"
 #include "Input/InputGate.h"
 #include "Input/InputHandler.h"
@@ -127,9 +130,13 @@ namespace {
         }
 
         static void thunk(RE::BSTEventSource<RE::InputEvent*>* a_dispatcher, RE::InputEvent* const* a_events) {
+            BowInput::BowTrace::BeginFrame();
             const float dt = CalcDt();
             if (!a_events) {
-                if (func != 0) reinterpret_cast<Fn*>(func)(a_dispatcher, a_events);
+                if (func != 0) {
+                    BowInput::EngineObservers::RealInputDispatchScope realInput;
+                    reinterpret_cast<Fn*>(func)(a_dispatcher, a_events);
+                }
                 BowInput::ProcessBowLogic(dt);
                 return;
             }
@@ -158,7 +165,11 @@ namespace {
             head = BowState::detail::FlushSyntheticInput(head);
 
             RE::InputEvent* const arr[2]{head, nullptr};
-            if (func != 0) reinterpret_cast<Fn*>(func)(a_dispatcher, arr);
+            if (func != 0) {
+                // Actions the game runs while handling these events are traced as src=real (spec 004, T010).
+                BowInput::EngineObservers::RealInputDispatchScope realInput;
+                reinterpret_cast<Fn*>(func)(a_dispatcher, arr);
+            }
         }
 
         static void Install() {
@@ -199,5 +210,7 @@ namespace Hooks {
         UnequipObjectHook::Install();
         PollInputDevicesHook::Install();
         PlayerAnimGraphProcessEventHook::Install();
+        // Spec 004: observers of the auto attack pipeline.
+        BowInput::EngineObservers::Install();
     }
 }

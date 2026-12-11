@@ -8,8 +8,6 @@
 namespace BowState::detail {
     namespace {
 
-        constexpr std::uint32_t kAttackMouseIdCode = 0;
-
         struct SyntheticInputState {
             std::mutex mutex;
             std::queue<RE::ButtonEvent*> pending;
@@ -20,20 +18,10 @@ namespace BowState::detail {
             return s;
         }
 
-        RE::BSFixedString GetAttackUserEvent() {
-            static RE::BSFixedString ev{"Right Attack/Block"};
-            return ev;
-        }
-
     }
 
     // ButtonEvent::Create allocates the runtime size of the event (zeroed), sets the vtable and fills every field.
     // Never allocate with sizeof(RE::ButtonEvent): that is the compile-time layout, not the game's.
-    RE::ButtonEvent* MakeAttackButtonEvent(float value, float heldSecs) {
-        return RE::ButtonEvent::Create(RE::INPUT_DEVICE::kMouse, GetAttackUserEvent(), kAttackMouseIdCode, value,
-                                       heldSecs);
-    }
-
     RE::ButtonEvent* MakeGenericButtonEvent(RE::INPUT_DEVICE dev, const RE::BSFixedString& userEvent,
                                             std::uint32_t idCode, float value, float heldSecs) {
         return RE::ButtonEvent::Create(dev, userEvent, idCode, value, heldSecs);
@@ -79,7 +67,5 @@ namespace BowState::detail {
         synthTail->next = head;
         return synthHead;
     }
-
-    void DispatchAttackButtonEvent(RE::ButtonEvent* ev) { EnqueueSyntheticAttack(ev); }
 
 }

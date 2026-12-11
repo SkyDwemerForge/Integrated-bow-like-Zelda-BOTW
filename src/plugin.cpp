@@ -11,6 +11,7 @@
 #include "DIII/SelectedBowCondition.h"
 #include "DIII_API.h"
 #include "Hooks.h"
+#include "Input/AutoAttackController.h"
 #include "Input/InputHandler.h"
 #include "PCH.h"
 #include "Patchs/HiddenItemsPatch.h"
@@ -99,6 +100,8 @@ namespace {
 
         switch (message->type) {
             case SKSE::MessagingInterface::kPreLoadGame: {
+                // Spec 004: loading a save starts every auto attack state over (spec, Edge Cases).
+                BowInput::AutoAttackController::Get().RequestReset("load");
                 g_pendingEssPath = GetSaveKeyFromMsg(message);
                 break;
             }
@@ -111,6 +114,7 @@ namespace {
             }
 
             case SKSE::MessagingInterface::kNewGame: {
+                BowInput::AutoAttackController::Get().RequestReset("new-game");
                 g_pendingEssPath.clear();
                 g_currentEssPath.clear();
 

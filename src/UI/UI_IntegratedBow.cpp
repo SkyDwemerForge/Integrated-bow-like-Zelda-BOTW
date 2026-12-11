@@ -295,26 +295,6 @@ namespace {
                     .c_str());
         }
 
-        if (bool cancelExitDelayOnAttack = cfg.cancelHoldExitDelayOnAttackPatch.load(std::memory_order_relaxed);
-            ImGui::Checkbox(
-                IntegratedBow::Strings::Get("Item_CancelHoldExitDelayOnAttackPatch",
-                                            "Cancel hold exit delay on attack or block")
-                    .c_str(),
-                &cancelExitDelayOnAttack)) {
-            cfg.cancelHoldExitDelayOnAttackPatch.store(cancelExitDelayOnAttack, std::memory_order_relaxed);
-            dirty = true;
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(
-                "%s", IntegratedBow::Strings::Get(
-                          "Item_CancelHoldExitDelayOnAttackPatch_Tip",
-                          "In Hold + Auto Attack, after releasing the hotkey there is a short grace period before "
-                          "exiting. If you attack or block during that grace period (without re-holding the hotkey), "
-                          "bow mode ends immediately and your previous weapon performs that attack or block as soon "
-                          "as it is ready.")
-                          .c_str());
-        }
-
         if (bool exclusiveHotkey = cfg.requireExclusiveHotkeyPatch.load(std::memory_order_relaxed); ImGui::Checkbox(
                 IntegratedBow::Strings::Get("Item_RequireExclusiveHotkeyPatch", "Require exclusive hotkey press")
                     .c_str(),
