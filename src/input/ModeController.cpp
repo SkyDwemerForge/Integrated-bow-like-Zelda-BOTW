@@ -916,6 +916,7 @@ namespace BowInput {
         exit_.waitEquipTimer = 0.0f;
         exit_.delayTimer = 0.0f;
         exit_.delayMs = delayMs;
+        graceHeld_ = false;
     }
 
     void BowModeController::UpdateExitEquipWait(float dt) {
@@ -931,6 +932,23 @@ namespace BowInput {
 
     bool BowModeController::IsExitDelayReady(float dt) {
         if (exit_.delayMs <= 0) return true;
+
+        // Spec 008 (FR-009, G12): the grace period does not run while the crossbow reloads, so it never ends in the
+        // middle of the reload. IsInHoldAutoExitDelay stays true meanwhile (FR-010).
+        auto const& autoAttack = AutoAttackController::Get();
+        if (autoAttack.IsCrossbowReloading()) {
+            if (!graceHeld_) {
+                graceHeld_ = true;
+                BOW_TRACE("grace hold reason={} timerMs={}",
+                          autoAttack.State() == AutoAttackState::Reloading ? "reloading" : "game-reload",
+                          static_cast<int>(exit_.delayTimer));
+            }
+            return false;
+        }
+        if (graceHeld_) {
+            graceHeld_ = false;
+            BOW_TRACE("grace resume timerMs={}", static_cast<int>(exit_.delayTimer));
+        }
 
         exit_.delayTimer += dt * 1000.0f;
         return exit_.delayTimer >= static_cast<float>(exit_.delayMs);
@@ -953,6 +971,7 @@ namespace BowInput {
         exit_.waitEquipTimer = 0.0f;
         exit_.delayTimer = 0.0f;
         exit_.delayMs = 0;
+        graceHeld_ = false;
 
         ResetSmartState();
     }

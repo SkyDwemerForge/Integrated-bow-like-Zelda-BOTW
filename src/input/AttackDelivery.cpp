@@ -105,6 +105,19 @@ namespace BowInput {
             }
         }
 
+        GraphCommand SendGraphEvent(RE::PlayerCharacter* player, std::string_view a_event,
+                                    [[maybe_unused]] std::string_view a_why) {
+            GraphCommand out;
+            out.id = NextAttackCommandId();
+            if (player) {
+                // The scope tags the notify (src=mod) and any clip the graph activates inside the call (research R2).
+                DeliveryScope scope(out.id, false);
+                if (scope.Valid()) out.accepted = player->NotifyAnimationGraph(RE::BSFixedString(a_event));
+            }
+            BOW_TRACE("cmd={} graph '{}' why={} result={}", out.id, a_event, a_why, out.accepted ? 1 : 0);
+            return out;
+        }
+
         bool Deliver(AttackCommand& cmd, float heldSecs, [[maybe_unused]] bool traceLine) {
             cmd.frame = BowTrace::Frame();
             cmd.delivery = {};
