@@ -219,7 +219,7 @@ namespace BowInput {
         }
     }
 
-    void BowModeController::OnHotkeyAcceptedPressed(RE::PlayerCharacter* player, bool blocked) {
+    void BowModeController::OnHotkeyAcceptedPressed(RE::PlayerCharacter* player, bool blocked, float heldBeforeSecs) {
         hotkeyDown = true;
         releasedOverMenu_ = false;
 
@@ -237,6 +237,9 @@ namespace BowInput {
         }
 
         mode_.smartPending = true;
+        // The click/hold threshold counts from when the combo was completed, so the exclusive confirmation wait runs
+        // in parallel with it instead of before it (UpdateSmartMode adds this frame's dt).
+        mode_.smartTimer = heldBeforeSecs;
         auto const& st = BowState::Get();
         if (!st.isUsingBow) {
             mode_.holdMode = false;

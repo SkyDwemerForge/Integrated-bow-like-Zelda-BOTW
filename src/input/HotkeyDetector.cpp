@@ -104,8 +104,17 @@ namespace BowInput {
             }
         }
 
+        // Time the combo had been complete before this frame: the arming frame is time 0 and each later frame took
+        // its dt off the timer, so the frames before this one are the confirmation delay minus what is left, minus dt.
+        inline float PendingHeldBeforeFrame(const HotkeyRuntime& rt, float dt) noexcept {
+            const float held = BowInput::Timing::kExclusiveConfirmDelaySec - rt.exclusivePendingTimer - dt;
+            return held > 0.0f ? held : 0.0f;
+        }
+
         inline bool ComputeAccepted(const Snapshot& s, HotkeyRuntime& rt, const HotkeyBinding& hk,
-                                    const InputState& inputs, bool requireExclusive, float dt) {
+                                    const InputState& inputs, bool requireExclusive, float dt,
+                                    float& outHeldBeforeSecs) {
+            outHeldBeforeSecs = 0.0f;
             if (!requireExclusive) {
                 BOW_DEBUG_LOG("[HotkeyDetector] ComputeAccepted: non-exclusive path comboNow={}", s.comboNow);
                 ClearPending(rt);
@@ -145,7 +154,9 @@ namespace BowInput {
             BOW_DEBUG_LOG("[HotkeyDetector] ComputeAccepted: counting down pendingTimer={}", rt.exclusivePendingTimer);
 
             if (rt.exclusivePendingTimer <= 0.0f) {
-                BOW_DEBUG_LOG("[HotkeyDetector] ComputeAccepted: pending timer elapsed, accepting");
+                outHeldBeforeSecs = PendingHeldBeforeFrame(rt, dt);
+                BOW_DEBUG_LOG("[HotkeyDetector] ComputeAccepted: pending timer elapsed, accepting heldBefore={}",
+                              outHeldBeforeSecs);
                 ClearPending(rt);
                 return true;
             }
@@ -168,15 +179,17 @@ namespace BowInput {
             return;
         }
 
-        const bool acceptedNow = ComputeAccepted(s, rt, hk, inputs, requireExclusive, dt);
+        float heldBeforeSecs = 0.0f;
+        const bool acceptedNow = ComputeAccepted(s, rt, hk, inputs, requireExclusive, dt, heldBeforeSecs);
         CommitEdges(rt, s);
 
         const bool prevAccepted = s.prevAccepted;
         inOut_hotkeyDown = acceptedNow;
 
         if (acceptedNow && !prevAccepted) {
-            BOW_DEBUG_LOG("[HotkeyDetector] Tick: OnHotkeyAcceptedPressed blocked={}", blocked);
-            cb.OnHotkeyAcceptedPressed(player, blocked);
+            BOW_DEBUG_LOG("[HotkeyDetector] Tick: OnHotkeyAcceptedPressed blocked={} heldBefore={}", blocked,
+                          heldBeforeSecs);
+            cb.OnHotkeyAcceptedPressed(player, blocked, heldBeforeSecs);
         } else if (!acceptedNow && prevAccepted) {
             BOW_DEBUG_LOG("[HotkeyDetector] Tick: OnHotkeyAcceptedReleased blocked={}", blocked);
             cb.OnHotkeyAcceptedReleased(player, blocked);

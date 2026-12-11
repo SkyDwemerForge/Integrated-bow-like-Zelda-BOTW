@@ -92,7 +92,7 @@ namespace BowInput {
         std::atomic_bool pendingRestoreAfterSheathe{false};
         std::atomic_bool sheathRequestedByPlayer{false};
 
-        void OnHotkeyAcceptedPressed(RE::PlayerCharacter* player, bool blocked) override;
+        void OnHotkeyAcceptedPressed(RE::PlayerCharacter* player, bool blocked, float heldBeforeSecs) override;
         void OnHotkeyAcceptedReleased(RE::PlayerCharacter* player, bool blocked) override;
 
         void UpdateSmartMode(RE::PlayerCharacter* player, float dt);

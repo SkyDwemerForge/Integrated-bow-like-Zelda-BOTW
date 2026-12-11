@@ -16,7 +16,9 @@ namespace BowInput {
     };
 
     struct IHotkeyCallbacks {
-        virtual void OnHotkeyAcceptedPressed(RE::PlayerCharacter* player, bool blocked) = 0;
+        // heldBeforeSecs: how long the combo had been complete before this frame (the exclusive confirmation wait),
+        // so a timer started here counts from the real press and not from the acceptance.
+        virtual void OnHotkeyAcceptedPressed(RE::PlayerCharacter* player, bool blocked, float heldBeforeSecs) = 0;
         virtual void OnHotkeyAcceptedReleased(RE::PlayerCharacter* player, bool blocked) = 0;
         virtual ~IHotkeyCallbacks() = default;
     };
