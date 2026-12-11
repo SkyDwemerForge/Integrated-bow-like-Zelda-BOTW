@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -16,10 +17,23 @@ namespace IntegratedBow {
         std::size_t operator()(const char* s) const noexcept { return (*this)(std::string_view{s}); }
     };
 
-    struct SaveBowPrefs {
+    // Spec 007 (contract savebows-json.md): one bow and arrow set as stored in SaveBows.json.
+    struct SaveBowSet {
         std::uint32_t bow{0};
         std::uint16_t bowUniqueID{0};
         std::uint32_t arrow{0};
+    };
+
+    struct SaveBowPrefs {
+        // The active set, written for the previous version of the mod; read only when `sets` is missing (FR-008).
+        std::uint32_t bow{0};
+        std::uint16_t bowUniqueID{0};
+        std::uint32_t arrow{0};
+
+        // Spec 007: the 8 sets and the active index. `hasSets` = the entry had a `sets` array (version 4).
+        std::array<SaveBowSet, 8> sets{};
+        std::uint8_t active{0};
+        bool hasSets{false};
     };
 
     class SaveBowDB {

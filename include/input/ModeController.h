@@ -92,7 +92,7 @@ namespace BowInput {
         std::atomic_bool pendingRestoreAfterSheathe{false};
         std::atomic_bool sheathRequestedByPlayer{false};
 
-        void OnHotkeyAcceptedPressed(RE::PlayerCharacter* player, bool blocked) override;
+        void OnHotkeyAcceptedPressed(RE::PlayerCharacter* player, bool blocked, float heldBeforeSecs) override;
         void OnHotkeyAcceptedReleased(RE::PlayerCharacter* player, bool blocked) override;
 
         void UpdateSmartMode(RE::PlayerCharacter* player, float dt);
@@ -109,6 +109,11 @@ namespace BowInput {
         void OnWeaponSheathe(RE::PlayerCharacter* player);
 
         void ForceImmediateExit();
+
+        // Spec 007 (contract wheel-input.md §5): the wheel opens with the bow mode active, entering or exiting. Cancels
+        // the shot, then exits by the normal path (the same restore). Returns true when a manual draw was cancelled:
+        // the caller then calls Wheel::ConsumeAttackButtons() so the physical release fires nothing (FR-025).
+        bool ExitForWheel();
 
         [[nodiscard]] bool IsHotkeyDown() const noexcept;
         [[nodiscard]] bool IsInHoldAutoExitDelay() const noexcept;

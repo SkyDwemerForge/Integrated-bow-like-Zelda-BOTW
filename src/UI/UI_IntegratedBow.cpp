@@ -1,12 +1,16 @@
 #include "UI/UI_IntegratedBow.h"
 
+#include <algorithm>
 #include <array>
 
 #include "Config/Config.h"
+#include "Input/HotkeyCombo.h"
 #include "Input/InputHandler.h"
 #include "PCH.h"
 #include "Patchs/HiddenItemsPatch.h"
 #include "SKSEMenuFramework.h"
+#include "UI/HudStyle.h"
+#include "UI/HudTab.h"
 #include "UI/Strings.h"
 
 using IntegratedBow::BowMode;
@@ -41,11 +45,10 @@ namespace {
         if (ImGui::Button(IntegratedBow::Strings::Get("Item_Apply", "Apply changes").c_str(),
                           ImVec2{kButtonWidth, 0.0f})) {
             cfg.Save();
+            IntegratedBow::Hud::Style::Save();
 
             BowInput::SetMode(std::to_underlying(cfg.mode.load(std::memory_order_relaxed)));
-            BowInput::SetCombo(cfg.ScanCode1.load(std::memory_order_relaxed),
-                               cfg.ScanCode2.load(std::memory_order_relaxed),
-                               cfg.ScanCode3.load(std::memory_order_relaxed));
+            BowInput::SetBindings(cfg.activation, cfg.popup);
 
             HiddenItemsPatch::SetEnabled(cfg.hideEquippedFromJsonPatch);
 
@@ -127,14 +130,38 @@ namespace {
         }
     }
 
-    void DrawInputWithCapture(std::atomic<int>& field, bool& dirty) {
+    // Spec 007 (FR-002, contract savebows-json.md "Aba General"): how many sets the popup and the wheel show. The tab
+    // only writes the number; the main thread applies it (research R4).
+    void DrawSetCountSection(IntegratedBow::BowConfig& cfg, bool& dirty) {
+        int count = cfg.setCount.load(std::memory_order_relaxed);
+        ImGui::SetNextItemWidth(150.0f);
+        if (ImGui::InputInt(IntegratedBow::Strings::Get("General_SetCount_Label", "Number of sets").c_str(), &count, 1,
+                            1)) {
+            count = std::clamp(count, IntegratedBow::kMinSets, IntegratedBow::kMaxSets);
+            if (count != cfg.setCount.load(std::memory_order_relaxed)) {
+                cfg.setCount.store(count, std::memory_order_relaxed);
+                dirty = true;
+            }
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", IntegratedBow::Strings::Get(
+                                        "General_SetCount_Tip",
+                                        "How many bow and arrow sets the inventory popup and the wheel show (1 to 8). "
+                                        "Sets beyond this number are kept and come back if you raise it.")
+                                        .c_str());
+        }
+    }
+
+    // One combo field (spec 006, FR-022a): a typed value goes through the device check; "Cap" captures an input of
+    // the field's device only.
+    void DrawInputWithCapture(std::atomic<int>& field, BowInput::CaptureDevice dev, bool& dirty) {
         ImGui::PushID(static_cast<void*>(&field));
 
         int v = field.load(std::memory_order_relaxed);
 
-        ImGui::SetNextItemWidth(80.0f);
+        ImGui::SetNextItemWidth(70.0f);
         if (ImGui::InputInt("##val", &v, 0, 0)) {
-            if (v < -1) v = -1;
+            v = dev == BowInput::CaptureDevice::Gamepad ? BowInput::SanitizeGpIndex(v) : BowInput::SanitizeKb(v);
             field.store(v, std::memory_order_relaxed);
             dirty = true;
         }
@@ -168,7 +195,7 @@ namespace {
 
             if (ImGui::SmallButton("Cap")) {
                 g_capture = {&field, true};
-                BowInput::RequestHotkeyCapture();
+                BowInput::RequestHotkeyCapture(dev);
                 BowInput::SetCaptureModeActive(true);
             }
 
@@ -178,26 +205,41 @@ namespace {
         ImGui::PopID();
     }
 
+    void DrawComboRow(const char* label, std::array<std::atomic<int>, 3>& fields, BowInput::CaptureDevice dev,
+                      bool& dirty) {
+        ImGui::TextUnformatted(label);
+        for (std::size_t i = 0; i < fields.size(); ++i) {
+            ImGui::SameLine(i == 0 ? 170.0f : 0.0f, i == 0 ? -1.0f : 18.0f);
+            DrawInputWithCapture(fields[i], dev, dirty);
+        }
+    }
+
+    // Spec 006 (FR-022, FR-022b): each hotkey has a keyboard/mouse combo and a gamepad combo.
+    void DrawHotkeyBlock(const std::string& title, IntegratedBow::ComboConfig& combo, bool& dirty) {
+        ImGui::SeparatorText(title.c_str());
+        DrawComboRow(IntegratedBow::Strings::Get("Item_ComboKeyboard", "Keyboard / mouse").c_str(), combo.kb,
+                     BowInput::CaptureDevice::KeyboardMouse, dirty);
+        DrawComboRow(IntegratedBow::Strings::Get("Item_ComboGamepad", "Gamepad").c_str(), combo.gp,
+                     BowInput::CaptureDevice::Gamepad, dirty);
+        ImGui::Spacing();
+    }
+
     void DrawHotkeysSection(IntegratedBow::BowConfig& cfg, bool& dirty) {
-        ImGui::TextUnformatted(
-            IntegratedBow::Strings::Get("Item_InputKeys", "Input keys (keyboard / mouse / gamepad)").c_str());
+        DrawHotkeyBlock(IntegratedBow::Strings::Get("Item_ActivationHotkey", "Bow mode hotkey"), cfg.activation, dirty);
+        DrawHotkeyBlock(IntegratedBow::Strings::Get("Item_PopupHotkey", "Choose popup hotkey (inventory)"), cfg.popup,
+                        dirty);
 
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        ImGui::TextUnformatted(IntegratedBow::Strings::Get("Item_InputKey1", "Input 1").c_str());
-        ImGui::SameLine(150);
-        DrawInputWithCapture(cfg.ScanCode1, dirty);
-
-        ImGui::TextUnformatted(IntegratedBow::Strings::Get("Item_InputKey2", "Input 2").c_str());
-        ImGui::SameLine(150);
-        DrawInputWithCapture(cfg.ScanCode2, dirty);
-
-        ImGui::TextUnformatted(IntegratedBow::Strings::Get("Item_InputKey3", "Input 3").c_str());
-        ImGui::SameLine(150);
-        DrawInputWithCapture(cfg.ScanCode3, dirty);
-
-        ImGui::Spacing();
+        // FR-024: the same keys on the same device.
+        if (BowInput::ComboSameKeys(cfg.popup.Kb(), cfg.activation.Kb()) ||
+            BowInput::ComboSameKeys(BowInput::Combo{cfg.popup.Gp()}, BowInput::Combo{cfg.activation.Gp()})) {
+            ImGui::TextColored(ImGui::ImVec4{1.0f, 0.6f, 0.2f, 1.0f}, "%s",
+                               IntegratedBow::Strings::Get(
+                                   "Item_HotkeyConflict",
+                                   "The popup hotkey is the same as the bow mode hotkey on the same device: in "
+                                   "the inventory it opens the popup and Quick Choose does not run.")
+                                   .c_str());
+            ImGui::Spacing();
+        }
 
         ImGui::TextDisabled(
             "%s", IntegratedBow::Strings::Get("Item_InputComboTip",
@@ -206,11 +248,11 @@ namespace {
 
         ImGui::Spacing();
 
-        ImGui::TextDisabled("%s",
-                            IntegratedBow::Strings::Get(
-                                "Item_InputGeneralTip",
-                                "Press 'Cap' to capture an input. Supports keyboard, mouse and gamepad. -1 disables.")
-                                .c_str());
+        ImGui::TextDisabled("%s", IntegratedBow::Strings::Get(
+                                      "Item_InputGeneralTip",
+                                      "Press 'Cap' to capture. Keyboard fields accept keyboard and mouse; gamepad "
+                                      "fields accept gamepad buttons only. -1 disables.")
+                                      .c_str());
     }
 
     void DrawGeneralTab(IntegratedBow::BowConfig& cfg, bool& dirty) {
@@ -221,13 +263,17 @@ namespace {
         ImGui::Spacing();
 
         DrawAutoDrawAndDelaySection(cfg, dirty);
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        DrawSetCountSection(cfg, dirty);
     }
 
     void DrawControlsTab(IntegratedBow::BowConfig& cfg, bool& dirty) { DrawHotkeysSection(cfg, dirty); }
 
-    void DrawHudTab(bool&) {
-        ImGui::TextDisabled("%s", IntegratedBow::Strings::Get("HUD_Empty", "HUD tab is empty for now.").c_str());
-    }
+    void DrawHudTab(bool& dirty) { IntegratedBow::Hud::Tab::Draw(dirty); }
 
     void DrawPatchesTab(IntegratedBow::BowConfig& cfg, bool& dirty) {
         if (bool hideFromJson = cfg.hideEquippedFromJsonPatch; ImGui::Checkbox(

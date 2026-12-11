@@ -2,9 +2,11 @@
 
 #include <SimpleIni.h>
 
+#include <algorithm>
 #include <string>
 
 #include "Config/ConfigPath.h"
+#include "Input/HotkeyCombo.h"
 #include "PCH.h"
 
 using namespace std::string_literals;
@@ -27,6 +29,35 @@ namespace {
         const char* v = ini.GetValue(sec, k, nullptr);
         if (!v) return defVal;
         return (std::strcmp(v, "true") == 0 || std::strcmp(v, "1") == 0);
+    }
+
+    constexpr const char* kKbKeys[3] = {"KeyboardScanCode1", "KeyboardScanCode2", "KeyboardScanCode3"};
+    constexpr const char* kGpKeys[3] = {"GamepadButton1", "GamepadButton2", "GamepadButton3"};
+
+    // Spec 006 (contract config-ini.md): a missing section keeps the defaults; in a present section a missing or
+    // non integer key is -1 (empty). Every value goes through the device check (FR-022a).
+    void _loadCombo(CSimpleIniA& ini, const char* sec, IntegratedBow::ComboConfig& out, const std::array<int, 3>& kbDef,
+                    const std::array<int, 3>& gpDef) {
+        if (!ini.GetSection(sec)) {
+            out.Set(kbDef, gpDef);
+            return;
+        }
+        std::array<int, 3> kb{};
+        std::array<int, 3> gp{};
+        for (std::size_t i = 0; i < 3; ++i) {
+            kb[i] = BowInput::SanitizeKb(_getInt(ini, sec, kKbKeys[i], -1));
+            gp[i] = BowInput::SanitizeGpIndex(_getInt(ini, sec, kGpKeys[i], -1));
+        }
+        out.Set(kb, gp);
+    }
+
+    void _saveCombo(CSimpleIniA& ini, const char* sec, const IntegratedBow::ComboConfig& in) {
+        const auto kb = in.Kb();
+        const auto gp = in.Gp();
+        for (std::size_t i = 0; i < 3; ++i) {
+            ini.SetLongValue(sec, kKbKeys[i], static_cast<long>(kb[i]));
+            ini.SetLongValue(sec, kGpKeys[i], static_cast<long>(gp[i]));
+        }
     }
 }
 
@@ -53,13 +84,13 @@ namespace IntegratedBow {
         }
         mode.store(newMode, std::memory_order_relaxed);
 
-        const int c1 = _getInt(ini, "Input", "ScanCode1", 0x2F);
-        const int c2 = _getInt(ini, "Input", "ScanCode2", -1);
-        const int c3 = _getInt(ini, "Input", "ScanCode3", -1);
-
-        ScanCode1.store(c1, std::memory_order_relaxed);
-        ScanCode2.store(c2, std::memory_order_relaxed);
-        ScanCode3.store(c3, std::memory_order_relaxed);
+        // Spec 006 (FR-022c): the old mixed combo is not converted; the activation hotkey starts from its defaults.
+        _loadCombo(ini, "ActivationInput", activation, kActivationKbDefault, kActivationGpDefault);
+        _loadCombo(ini, "PopupInput", popup, kPopupKbDefault, kPopupGpDefault);
+        if (ini.GetValue("Input", "ScanCode1", nullptr) || ini.GetValue("Input", "ScanCode2", nullptr) ||
+            ini.GetValue("Input", "ScanCode3", nullptr)) {
+            spdlog::info("[Config] old [Input] ScanCode1..3 ignored; activation hotkey reset to defaults (spec 006)");
+        }
 
         {
             bool autoDraw = true;
@@ -105,6 +136,16 @@ namespace IntegratedBow {
                                           std::memory_order_relaxed);
         requireExclusiveHotkeyPatch.store(_getBool(ini, "Patches", "RequireExclusiveHotkeyPatch", false),
                                           std::memory_order_relaxed);
+
+        {
+            // Spec 007 (FR-027): a value out of 1..8 goes to the nearest limit, logged once.
+            const int raw = _getInt(ini, "Sets", "Count", kDefaultSets);
+            const int count = std::clamp(raw, kMinSets, kMaxSets);
+            if (count != raw) {
+                spdlog::info("[Config] [Sets] Count={} out of 1..8, using {}", raw, count);
+            }
+            setCount.store(count, std::memory_order_relaxed);
+        }
     }
 
     void BowConfig::Save() const {
@@ -130,12 +171,12 @@ namespace IntegratedBow {
         }
 
         ini.SetValue("Input", "Mode", modeStr);
-        const int c1 = ScanCode1.load(std::memory_order_relaxed);
-        const int c2 = ScanCode2.load(std::memory_order_relaxed);
-        const int c3 = ScanCode3.load(std::memory_order_relaxed);
-        ini.SetLongValue("Input", "ScanCode1", static_cast<long>(c1));
-        ini.SetLongValue("Input", "ScanCode2", static_cast<long>(c2));
-        ini.SetLongValue("Input", "ScanCode3", static_cast<long>(c3));
+        // Spec 006: the old mixed combo is gone; its keys are deleted on save (FR-022c).
+        ini.Delete("Input", "ScanCode1");
+        ini.Delete("Input", "ScanCode2");
+        ini.Delete("Input", "ScanCode3");
+        _saveCombo(ini, "ActivationInput", activation);
+        _saveCombo(ini, "PopupInput", popup);
         ini.SetBoolValue("Input", "AutoDrawEnabled", autoDrawEnabled.load(std::memory_order_relaxed));
         ini.SetDoubleValue("Input", "SheathedDelaySeconds",
                            static_cast<double>(sheathedDelaySeconds.load(std::memory_order_relaxed)));
@@ -151,6 +192,8 @@ namespace IntegratedBow {
         ini.Delete("Patches", "NoLeftBlockPatch");
         ini.SetBoolValue("Patches", "RequireExclusiveHotkeyPatch",
                          requireExclusiveHotkeyPatch.load(std::memory_order_relaxed));
+        ini.SetLongValue("Sets", "Count",
+                         static_cast<long>(std::clamp(setCount.load(std::memory_order_relaxed), kMinSets, kMaxSets)));
 
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);

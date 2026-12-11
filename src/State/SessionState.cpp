@@ -11,6 +11,8 @@ namespace BowState {
         auto& st = Get();
         st.chosenBow.base = nullptr;
         st.chosenBow.extra = nullptr;
+        st.modeBow = {};
+        st.modeAmmo = nullptr;
         st.prevRight.base = nullptr;
         st.prevRight.extra = nullptr;
         st.prevRightFormID = 0;

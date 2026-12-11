@@ -15,29 +15,25 @@ using namespace BowInput;
 using namespace BowInput::Timing;
 
 namespace {
-    inline bool ComboContains(const std::array<int, kMaxComboKeys>& combo, int unifiedCode) {
-        return std::ranges::any_of(combo, [&](int v) { return v == unifiedCode; });
-    }
-
-    inline bool ComboIsFullyDown(const std::array<int, kMaxComboKeys>& combo, const InputState& inputs) {
-        auto enabled = combo | std::views::filter([](int v) { return v != -1; });
-        if (std::ranges::empty(enabled)) return false;
-        return std::ranges::all_of(enabled, [&](int v) {
+    // Spec 006: the activation hotkey is complete when its keyboard combo or its gamepad combo is.
+    inline bool BindingIsFullyDown(const HotkeyBinding& hk, const InputState& inputs) {
+        const auto isDown = [&](int v) {
             if (v < 0 || v >= kMaxCode) return false;
             return inputs.down[static_cast<std::size_t>(v)].load(std::memory_order_relaxed);
-        });
+        };
+        return BowInput::ComboDown(hk.kb, isDown) || BowInput::ComboDown(hk.gp, isDown);
     }
 
     inline bool PendingActive(const HotkeyRuntime& rt) { return rt.exclusivePendingSrc != 0; }
 
     bool ShouldFilterBow(int unifiedCode, std::uint32_t rawIdCode, const RE::BSFixedString& userEvent, float value,
                          float heldSecs) {
-        const auto& hk = GetHotkeyConfig();
+        const auto& hk = GetActivationBinding();
         const auto& rt = GetHotkeyRuntime();
         const bool hotkeyDown = BowModeController::Get().hotkeyDown;
         const auto& inputs = Inputs();
 
-        const bool inCombo = ComboContains(hk.bowCombo, unifiedCode);
+        const bool inCombo = BindingContains(hk, unifiedCode);
 
         BOW_DEBUG_LOG(
             "[EventFilter] ShouldFilterBow: unifiedCode={} rawIdCode={} userEvent={} value={} heldSecs={} inCombo={} "
@@ -64,9 +60,10 @@ namespace {
             return true;
         }
 
-        if (ComboIsFullyDown(hk.bowCombo, inputs)) {
+        if (BindingIsFullyDown(hk, inputs)) {
             if (PendingActive(rt)) {
-                GetBowDeferredQueue().retained.emplace_back(rawIdCode, userEvent, value, heldSecs);
+                GetBowDeferredQueue().retained.emplace_back(RE::INPUT_DEVICE::kMouse, rawIdCode, userEvent, value,
+                                                            heldSecs);
                 BOW_DEBUG_LOG("[EventFilter] ShouldFilterBow: combo fully down, retained deferred event");
             } else {
                 BOW_DEBUG_LOG("[EventFilter] ShouldFilterBow: combo fully down, filtering event");
@@ -75,7 +72,8 @@ namespace {
         }
 
         if (PendingActive(rt)) {
-            GetBowDeferredQueue().retained.emplace_back(rawIdCode, userEvent, value, heldSecs);
+            GetBowDeferredQueue().retained.emplace_back(RE::INPUT_DEVICE::kMouse, rawIdCode, userEvent, value,
+                                                        heldSecs);
             BOW_DEBUG_LOG("[EventFilter] ShouldFilterBow: pending active, retained deferred event");
             return true;
         }
