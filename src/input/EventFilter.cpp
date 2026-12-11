@@ -133,8 +133,17 @@ void BowInput::FilterBowEvents(RE::InputEvent** a_evns) {
             BOW_DEBUG_LOG("[EventFilter] FilterBowEvents: dev={} rawCode={} unified={} pressed={} value={} held={}",
                           static_cast<int>(dev), rawCode, unified, btn->IsPressed(), btn->Value(), btn->HeldDuration());
 
-            if (unified >= 0 && unified < kMaxCode)
+            // After an attack/block cancels the Hold grace period, the game must not see that button while the bow
+            // is still in hand: the mod replays it with the previous equipment (ModeController, PumpPostExitAction).
+            if (const auto& ue = btn->QUserEvent();
+                BowModeController::Get().ShouldSwallowButton(dev, rawCode, std::string_view{ue.c_str(), ue.size()})) {
+                BOW_DEBUG_LOG("[GraceCancel] swallow device={} idCode={} userEvent={} value={} stage={}",
+                              static_cast<int>(dev), rawCode, ue.c_str(), btn->Value(),
+                              static_cast<int>(BowModeController::Get().PostExitAction().stage));
+                remove = true;
+            } else if (unified >= 0 && unified < kMaxCode) {
                 remove = ShouldFilterBow(unified, rawCode, btn->QUserEvent(), btn->Value(), btn->HeldDuration());
+            }
 
             BOW_DEBUG_LOG("[EventFilter] FilterBowEvents: decision remove={} unified={}", remove, unified);
         }
