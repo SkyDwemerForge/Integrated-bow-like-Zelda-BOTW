@@ -192,7 +192,7 @@ namespace BowInput {
             g_hotkeyRuntime.exclusivePendingTimer = 0.0f;
         }
 
-        ctrl.PumpPostExitAttackTap();
+        ctrl.PumpPostExitAction(player, blocked);
         ctrl.PumpAttackHold(dt);
 
         if (ctrl.fakeEnableBumperAtMs != 0 && NowMs() >= ctrl.fakeEnableBumperAtMs) {
@@ -231,6 +231,7 @@ namespace BowInput {
 
         auto& ctrl = BowModeController::Get();
         ctrl.hotkeyDown = false;
+        ctrl.PostExitAction() = {};
         ctrl.Mode().smartPending = false;
         ctrl.Mode().smartTimer = 0.0f;
         ctrl.Mode().smartImmediatePressStarted = false;

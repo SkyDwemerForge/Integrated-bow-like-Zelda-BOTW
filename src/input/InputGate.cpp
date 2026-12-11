@@ -4,10 +4,17 @@
 #include "SKSEMenuFramework.h"
 
 namespace BowInput {
-    bool InputGate::IsAttackEvent(std::string_view ue) noexcept {
+    bool InputGate::IsLeftAttackEvent(std::string_view ue) noexcept {
         using namespace std::literals;
-        return ue == "Left Attack Attack/Block"sv || ue == "Right Attack/Block"sv;
+        return ue == "Left Attack/Block"sv;
     }
+
+    bool InputGate::IsRightAttackEvent(std::string_view ue) noexcept {
+        using namespace std::literals;
+        return ue == "Right Attack/Block"sv;
+    }
+
+    bool InputGate::IsAttackEvent(std::string_view ue) noexcept { return IsLeftAttackEvent(ue) || IsRightAttackEvent(ue); }
 
     bool IsPlayerStateBlockingInput(RE::PlayerCharacter* player) noexcept {
         if (!player) return false;
