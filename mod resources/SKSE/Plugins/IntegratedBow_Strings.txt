@@ -47,8 +47,5 @@ Item_SkipEquipBowAnimPatch_Tip=When enabled, the plugin will set behavior graph 
 Item_SkipEquipReturnToMeleePatch=Skip equip animation on return to melee
 Item_SkipEquipReturnToMelee_Tip=When enabled, the plugin will skip equip animations when restoring your previous melee weapon(s) after exiting bow mode. Requires Skip Equip Animation.
 
-Item_CancelHoldExitDelayOnAttackPatch=Cancel hold exit delay on attack or block
-Item_CancelHoldExitDelayOnAttackPatch_Tip=In Hold + Auto Attack, after releasing the hotkey there is a short grace period before exiting. If you attack or block during that grace period (without re-holding the hotkey), bow mode ends immediately and your previous weapon performs that attack or block as soon as it is ready.
-
 Item_RequireExclusiveHotkeyPatch=Require exclusive hotkey press
 Item_RequireExclusiveHotkeyPatch_Tip=When enabled, bow mode only activates if the bow hotkey is pressed exclusively (no other keys/buttons held), ignoring character movement keys (WASD).

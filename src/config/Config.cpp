@@ -103,8 +103,6 @@ namespace IntegratedBow {
                                          std::memory_order_relaxed);
         skipEquipReturnToMeleePatch.store(_getBool(ini, "Patches", "SkipEquipReturnToMeleePatch", false),
                                           std::memory_order_relaxed);
-        cancelHoldExitDelayOnAttackPatch.store(_getBool(ini, "Patches", "CancelHoldExitDelayOnAttackPatch", false),
-                                               std::memory_order_relaxed);
         requireExclusiveHotkeyPatch.store(_getBool(ini, "Patches", "RequireExclusiveHotkeyPatch", false),
                                           std::memory_order_relaxed);
     }
@@ -147,8 +145,10 @@ namespace IntegratedBow {
                          skipEquipBowAnimationPatch.load(std::memory_order_relaxed));
         ini.SetBoolValue("Patches", "SkipEquipReturnToMeleePatch",
                          skipEquipReturnToMeleePatch.load(std::memory_order_relaxed));
-        ini.SetBoolValue("Patches", "CancelHoldExitDelayOnAttackPatch",
-                         cancelHoldExitDelayOnAttackPatch.load(std::memory_order_relaxed));
+        // Keys no code reads any more: an old INI loses them on the next save. CancelHoldExitDelayOnAttackPatch is the
+        // spec 003 option (spec 004, research R13); NoLeftBlockPatch is from an older version.
+        ini.Delete("Patches", "CancelHoldExitDelayOnAttackPatch");
+        ini.Delete("Patches", "NoLeftBlockPatch");
         ini.SetBoolValue("Patches", "RequireExclusiveHotkeyPatch",
                          requireExclusiveHotkeyPatch.load(std::memory_order_relaxed));
 

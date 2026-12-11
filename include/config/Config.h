@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <filesystem>
+#include <string>
 
 namespace IntegratedBow {
     enum class BowMode : std::uint32_t {
@@ -26,7 +27,6 @@ namespace IntegratedBow {
         bool BlockUnequip = false;
         std::atomic_bool skipEquipBowAnimationPatch{false};
         std::atomic_bool skipEquipReturnToMeleePatch{false};
-        std::atomic_bool cancelHoldExitDelayOnAttackPatch{false};
         std::atomic_bool requireExclusiveHotkeyPatch{false};
 
         void Load();
