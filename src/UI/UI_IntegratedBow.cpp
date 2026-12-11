@@ -7,6 +7,8 @@
 #include "PCH.h"
 #include "Patchs/HiddenItemsPatch.h"
 #include "SKSEMenuFramework.h"
+#include "UI/HudStyle.h"
+#include "UI/HudTab.h"
 #include "UI/Strings.h"
 
 using IntegratedBow::BowMode;
@@ -41,6 +43,7 @@ namespace {
         if (ImGui::Button(IntegratedBow::Strings::Get("Item_Apply", "Apply changes").c_str(),
                           ImVec2{kButtonWidth, 0.0f})) {
             cfg.Save();
+            IntegratedBow::Hud::Style::Save();
 
             BowInput::SetMode(std::to_underlying(cfg.mode.load(std::memory_order_relaxed)));
             BowInput::SetCombo(cfg.ScanCode1.load(std::memory_order_relaxed),
@@ -225,9 +228,7 @@ namespace {
 
     void DrawControlsTab(IntegratedBow::BowConfig& cfg, bool& dirty) { DrawHotkeysSection(cfg, dirty); }
 
-    void DrawHudTab(bool&) {
-        ImGui::TextDisabled("%s", IntegratedBow::Strings::Get("HUD_Empty", "HUD tab is empty for now.").c_str());
-    }
+    void DrawHudTab(bool& dirty) { IntegratedBow::Hud::Tab::Draw(dirty); }
 
     void DrawPatchesTab(IntegratedBow::BowConfig& cfg, bool& dirty) {
         if (bool hideFromJson = cfg.hideEquippedFromJsonPatch; ImGui::Checkbox(

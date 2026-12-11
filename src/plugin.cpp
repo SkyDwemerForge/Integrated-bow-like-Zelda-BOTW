@@ -16,6 +16,10 @@
 #include "PCH.h"
 #include "Patchs/HiddenItemsPatch.h"
 #include "Persistence/SaveBowDB.h"
+#include "UI/HudIcons.h"
+#include "UI/HudRender.h"
+#include "UI/HudState.h"
+#include "UI/HudStyle.h"
 #include "UI/Strings.h"
 #include "UI/UI_IntegratedBow.h"
 
@@ -108,6 +112,8 @@ namespace {
 
             case SKSE::MessagingInterface::kDataLoaded: {
                 Hooks::Install_Hooks();
+                IntegratedBow::Hud::Icons::IndexWheelerIcons();
+                IntegratedBow::Hud::State::RegisterSinks();
                 IntegratedBow_UI::Register();
                 HiddenItemsPatch::LoadConfigFile();
                 break;
@@ -263,9 +269,17 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* skse) {
     spdlog::info("[INTEGRATEDBOW] Runtime {} ({})", REL::Module::get().version().string(),
                  REL::Module::IsAE() ? "AE" : "SE");
 
+    // One reservation for every hook (spec 005, research R2): the HUD hooks are written below, the others at kDataLoaded.
+    SKSE::AllocTrampoline(128);
+
     auto& cfg = IntegratedBow::GetBowConfig();
     cfg.Load();
     IntegratedBow::Strings::Load();
+
+    // Spec 005: the HUD style and the HUD hooks at plugin load. The game creates its D3D device before kDataLoaded,
+    // where the other hooks are installed, so the HUD's D3D init hook must be in place now (research R2).
+    IntegratedBow::Hud::Style::Load();
+    IntegratedBow::Hud::Render::Install();
 
     BowInput::SetMode(std::to_underlying(cfg.mode.load(std::memory_order_relaxed)));
     BowInput::SetCombo(cfg.ScanCode1.load(std::memory_order_relaxed), cfg.ScanCode2.load(std::memory_order_relaxed),

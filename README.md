@@ -13,6 +13,33 @@ Players need [SKSE64](https://skse.silverlock.org/) and
 [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444) for their runtime.
 The SKSE Menu Framework and the Dynamic Inventory Icon Injector are optional.
 
+# HUD
+
+The plugin draws a small HUD with two overlapping elements: a large one with the chosen bow's icon and a smaller one
+with the arrow's icon and the arrow count above it. It works without the SKSE Menu Framework. The menu only adds a
+**HUD** tab to edit it in game, with a live preview while the tab is open.
+
+**Style**: `Data/SKSE/Plugins/IntegratedBow/styles.ini`. It covers visibility, position, scale, the shape of each
+element (circle, rounded square or custom polygon), colors, icon tint and the number font. A missing file or key falls
+back to the default, and a bad value is logged to `IntegratedBoW.log` and replaced by its default. Colors are written
+as `0xAABBGGRR`, the same format as Integrated Magics. "Apply changes" in the menu rewrites the file.
+
+**Icons** are SVG files. Use light artwork on a transparent background so the tint works. For the chosen bow and for
+the shown arrow (or crossbow and bolt), the first file that exists and loads is used, in this order. Paths are relative
+to `Data/SKSE/Plugins/`:
+
+| # | Path | Example |
+| --- | --- | --- |
+| 1 | `IntegratedBow/resources/icons/unique/<plugin>/<local ID, 8 hex>.svg` | `unique/Skyrim.esm/000139B5.svg` |
+| 2 | `IntegratedBow/resources/icons/unique/<plugin>__<local ID, 8 hex>.svg` | `unique/Skyrim.esm__000139B5.svg` |
+| 3 | `IntegratedBow/resources/icons/unique/<runtime FormID, 8 hex>.svg` (depends on load order) | `unique/000139B5.svg` |
+| 4 | `wheeler/resources/icons_custom/FID_<plugin>_0X<local ID hex>.svg` (Wheeler need not be installed) | `FID_Skyrim.esm_0X0139B5.svg` |
+| 5 | `IntegratedBow/resources/icons/{bow,crossbow,arrow,bolt}.svg` (built-in) | `bow.svg` |
+
+The local ID is the FormID without the plugin index. A file that fails to load is logged and the next one is tried.
+Icons are read when the game starts, so a changed SVG needs a restart. Full rules:
+[`specs/005-bow-hud/contracts/hud-icons.md`](specs/005-bow-hud/contracts/hud-icons.md).
+
 # Requirements
 
 - [Visual Studio 18](https://visualstudio.microsoft.com/) (_the free Community edition_) with the C++ workload. Its
@@ -64,7 +91,7 @@ cmake --preset debug;   cmake --build build/debug
 | --- | --- |
 | `include/` | The plugin's own headers (`.h`), by module: `State/`, `input/`, `config/`, `UI/`, `patchs/`, `persistence/`, `DIII/`, plus `PCH.h` and `Hooks.h` |
 | `src/` | The plugin's own sources (`.cpp`), mirroring `include/` |
-| `extern/` | Third-party code only: `CommonLibVR-ng/` (CommonLibSSE NG submodule), `Detours/` (Microsoft Detours + `HookUtil.hpp`), `DIII/` (Dynamic Inventory Icon Injector API), `SKSEMenuFramework/` |
+| `extern/` | Third-party code only: `CommonLibVR-ng/` (CommonLibSSE NG submodule), `Detours/` (Microsoft Detours + `HookUtil.hpp`), `DIII/` (Dynamic Inventory Icon Injector API), `SKSEMenuFramework/`, `nanosvg/` (SVG decoder for the HUD icons, zlib licence) |
 | `cmake/` | Build helpers. `include/**/*.h` and `src/**/*.cpp` are collected automatically, so re-run CMake after adding a file |
 
 Include the plugin's own headers by their path from `include/`, e.g. `#include "State/ChosenBow.h"`.

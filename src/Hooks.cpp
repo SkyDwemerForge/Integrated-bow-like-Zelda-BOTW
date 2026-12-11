@@ -14,6 +14,7 @@
 #include "PCH.h"
 #include "State/ChosenBow.h"
 #include "State/SessionState.h"
+#include "UI/HudState.h"
 
 namespace {
     inline bool IsBowOrCrossbow(const RE::TESObjectWEAP* weap) {
@@ -138,6 +139,7 @@ namespace {
                     reinterpret_cast<Fn*>(func)(a_dispatcher, a_events);
                 }
                 BowInput::ProcessBowLogic(dt);
+                IntegratedBow::Hud::State::OnFrame();
                 return;
             }
 
@@ -161,6 +163,8 @@ namespace {
             }
 
             BowInput::ProcessBowLogic(dt);
+            // Spec 005: the HUD state, read-only for the bow mode (FR-025).
+            IntegratedBow::Hud::State::OnFrame();
             BowInput::DrainBowDeferredEvents();
             head = BowState::detail::FlushSyntheticInput(head);
 
@@ -204,13 +208,17 @@ namespace {
 }
 
 namespace Hooks {
+    // Runs at kDataLoaded. The trampoline is reserved earlier, at plugin load (SKSE_PLUGIN_LOAD), because the HUD hooks
+    // (spec 005) are installed there, before the game creates its D3D device.
     void Install_Hooks() {
-        SKSE::AllocTrampoline(64);
         EquipObjectHook::Install();
         UnequipObjectHook::Install();
         PollInputDevicesHook::Install();
         PlayerAnimGraphProcessEventHook::Install();
         // Spec 004: observers of the auto attack pipeline.
         BowInput::EngineObservers::Install();
+
+        auto& trampoline = SKSE::GetTrampoline();
+        spdlog::info("[Hooks] hook space: {} / {} B used", trampoline.allocated_size(), trampoline.capacity());
     }
 }

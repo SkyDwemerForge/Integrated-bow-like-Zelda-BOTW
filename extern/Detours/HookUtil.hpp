@@ -9,7 +9,7 @@
 namespace Hook::stl {
 
     namespace detail {
-        // Hook space is reserved once in Hooks::Install_Hooks (src/Hooks.cpp) before any hook is installed; helpers
+        // Hook space is reserved once in SKSE_PLUGIN_LOAD (src/plugin.cpp) before any hook is installed; helpers
         // only check and consume it.
         // Fails naming the calling Install() instead of the library's generic "Failed to handle allocation request".
         inline void EnsureHookSpace(std::size_t a_bytes, std::source_location a_loc) {
