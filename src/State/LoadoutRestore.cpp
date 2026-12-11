@@ -9,6 +9,11 @@
 #include "State/ChosenBow.h"
 #include "State/SessionState.h"
 
+// Windows.h (PCH) maps GetObject to GetObjectW, which hides BGSDefaultObjectManager::GetObject.
+#ifdef GetObject
+    #undef GetObject
+#endif
+
 namespace BowState {
     namespace {
 
@@ -26,6 +31,52 @@ namespace BowState {
                 if (enabled) IntegratedBow::SkipEquipController::ArmDisable(kSkipReturnDisableAfterMs);
             }
         };
+
+        bool IsSpellForm(RE::TESForm const* form) noexcept { return form && form->Is(RE::FormType::Spell); }
+
+        // Spells are not inventory items: they come back through EquipSpell, after the inventory items.
+        void EquipPrevSpells(RE::PlayerCharacter* player, RE::ActorEquipManager* equipMgr,
+                             RE::TESBoundObject* rightBase, RE::TESBoundObject* leftBase) {
+            auto* rightSpell = IsSpellForm(rightBase) ? rightBase->As<RE::SpellItem>() : nullptr;
+            auto* leftSpell = IsSpellForm(leftBase) ? leftBase->As<RE::SpellItem>() : nullptr;
+            if (!rightSpell && !leftSpell) return;
+
+            auto const* dom = RE::BGSDefaultObjectManager::GetSingleton();
+            auto* eitherHand = dom ? dom->GetObject<RE::BGSEquipSlot>(RE::DEFAULT_OBJECT::kEitherHandEquip) : nullptr;
+            auto* rightHand = dom ? dom->GetObject<RE::BGSEquipSlot>(RE::DEFAULT_OBJECT::kRightHandEquip) : nullptr;
+            auto* leftHand = dom ? dom->GetObject<RE::BGSEquipSlot>(RE::DEFAULT_OBJECT::kLeftHandEquip) : nullptr;
+
+            bool bothHandsDone = false;
+            const auto equipOne = [&](RE::SpellItem* spell, bool isLeft) {
+                if (!spell) return;
+                [[maybe_unused]] const char* hand = isLeft ? "left" : "right";
+
+                if (!player->HasSpell(spell)) {
+                    BOW_DEBUG_LOG("[Equip] restore spell hand={} form={:08X} name='{}' result=not-known", hand,
+                                  spell->GetFormID(), spell->GetName());
+                    return;
+                }
+
+                // A one-hand spell uses the "either hand" slot; anything else (a ritual spell) takes both hands
+                // and is equipped once with its own slot.
+                auto* spellSlot = spell->GetEquipSlot();
+                if (spellSlot && spellSlot != eitherHand) {
+                    if (bothHandsDone) return;
+                    bothHandsDone = true;
+                    BOW_DEBUG_LOG("[Equip] restore spell hand=both form={:08X} name='{}' result=equipped",
+                                  spell->GetFormID(), spell->GetName());
+                    equipMgr->EquipSpell(player, spell, spellSlot);
+                    return;
+                }
+
+                BOW_DEBUG_LOG("[Equip] restore spell hand={} form={:08X} name='{}' result=equipped", hand,
+                              spell->GetFormID(), spell->GetName());
+                equipMgr->EquipSpell(player, spell, isLeft ? leftHand : rightHand);
+            };
+
+            equipOne(rightSpell, false);
+            equipOne(leftSpell, true);
+        }
 
         bool IsHandReady(RE::PlayerCharacter* player, RE::TESBoundObject* desired, bool leftHand) {
             if (!player) return false;
@@ -139,10 +190,11 @@ namespace BowState {
         if (!rightBase && st.prevRightFormID != 0) {
             if (auto* form = RE::TESForm::LookupByID<RE::TESBoundObject>(st.prevRightFormID)) {
                 rightBase = form;
-                rightExtra = FindAnyInstanceExtraForBase(form);
+                rightExtra = IsSpellForm(form) ? nullptr : FindAnyInstanceExtraForBase(form);
             }
         }
-        if (rightBase) {
+        const bool rightIsItem = rightBase && !IsSpellForm(rightBase);
+        if (rightIsItem) {
             if (rightExtra) {
                 if (auto* live = ResolveLiveExtra(rightBase, rightExtra))
                     rightExtra = live;
@@ -159,10 +211,11 @@ namespace BowState {
         if (!leftBase && st.prevLeftFormID != 0) {
             if (auto* form = RE::TESForm::LookupByID<RE::TESBoundObject>(st.prevLeftFormID)) {
                 leftBase = form;
-                leftExtra = FindAnyInstanceExtraForBase(form);
+                leftExtra = IsSpellForm(form) ? nullptr : FindAnyInstanceExtraForBase(form);
             }
         }
-        if (leftBase) {
+        const bool leftIsItem = leftBase && !IsSpellForm(leftBase);
+        if (leftIsItem) {
             if (leftExtra) {
                 if (auto* live = ResolveLiveExtra(leftBase, leftExtra))
                     leftExtra = live;
@@ -173,11 +226,14 @@ namespace BowState {
             equipMgr->EquipObject(player, leftBase, leftExtra, 1, nullptr, leftExtra == nullptr, false, true, false);
         }
 
-        if (!rightBase && !leftBase && st.chosenBow.base) {
+        // No inventory item replaces the bow (empty hands or only spells): take the bow off explicitly.
+        if (!rightIsItem && !leftIsItem && st.chosenBow.base) {
             LogEquipCall("restore", false, st.chosenBow.base, st.chosenBow.extra);
             equipMgr->UnequipObject(player, st.chosenBow.base, st.chosenBow.extra, 1, nullptr, true, true, true, false,
                                     nullptr);
         }
+
+        EquipPrevSpells(player, equipMgr, rightBase, leftBase);
 
         if (auto* prevAmmo = st.prevAmmo) {
             LogEquipCall("restore", true, prevAmmo, nullptr);

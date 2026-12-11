@@ -297,7 +297,8 @@ namespace {
 
         if (bool cancelExitDelayOnAttack = cfg.cancelHoldExitDelayOnAttackPatch.load(std::memory_order_relaxed);
             ImGui::Checkbox(
-                IntegratedBow::Strings::Get("Item_CancelHoldExitDelayOnAttackPatch", "Cancel hold exit delay on attack")
+                IntegratedBow::Strings::Get("Item_CancelHoldExitDelayOnAttackPatch",
+                                            "Cancel hold exit delay on attack or block")
                     .c_str(),
                 &cancelExitDelayOnAttack)) {
             cfg.cancelHoldExitDelayOnAttackPatch.store(cancelExitDelayOnAttack, std::memory_order_relaxed);
@@ -308,8 +309,9 @@ namespace {
                 "%s", IntegratedBow::Strings::Get(
                           "Item_CancelHoldExitDelayOnAttackPatch_Tip",
                           "In Hold + Auto Attack, after releasing the hotkey there is a short grace period before "
-                          "exiting. If you attack during that grace period (without re-holding the hotkey), "
-                          "exit bow mode immediately.")
+                          "exiting. If you attack or block during that grace period (without re-holding the hotkey), "
+                          "bow mode ends immediately and your previous weapon performs that attack or block as soon "
+                          "as it is ready.")
                           .c_str());
         }
 

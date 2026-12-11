@@ -38,13 +38,37 @@ namespace BowInput {
         std::uint8_t retryCount = 0;
     };
 
-    struct PostExitAttackState {
-        bool pending = false;
-        std::uint8_t stage = 0;
-        std::uint64_t downAtMs = 0;
-        std::uint64_t upAtMs = 0;
-        std::uint64_t holdStartMs = 0;
-        std::uint64_t minHoldMs = BowInput::Timing::kPostExitAttackMinHoldMs;
+    enum class ExitReason : std::uint8_t { Normal, AttackOrBlock };
+
+    enum class PostExitStage : std::uint8_t { Idle, WaitingReady, Pressed, Draining };
+    enum class PostExitButton : std::uint8_t { Right, Left };
+    enum class PostExitShape : std::uint8_t { Tap, Mirror };
+
+    // Action replayed with the previous equipment after an attack or block cancels the Hold grace period.
+    struct PostExitActionState {
+        PostExitStage stage = PostExitStage::Idle;
+        PostExitButton button = PostExitButton::Right;
+        PostExitShape shape = PostExitShape::Tap;
+
+        // Physical button that cancelled the grace period: its events are swallowed until it is released.
+        RE::INPUT_DEVICE srcDevice = RE::INPUT_DEVICE::kNone;
+        std::uint32_t srcIdCode = 0;
+        int srcUnified = -1;
+
+        std::uint64_t startedAtMs = 0;
+        std::uint64_t pressedAtMs = 0;
+        std::uint64_t lastWaitLogMs = 0;
+
+        // The weapon swap was seen in progress (equip animation or weapon state leaving kDrawn). Until then the
+        // hands may already report the new weapon while the game has not started swapping it yet.
+        bool sawSwap = false;
+        // The game reported the equip/draw animation done (WeapEquip_Out or EnableBumper): attacks are accepted from
+        // here, even though the IsEquipping graph variable stays set for ~250 ms more (log 2026-12-10 17:25).
+        bool sawEquipOut = false;
+
+        // What each hand gets back on exit (nullptr = empty hand). May be a spell.
+        RE::TESBoundObject* desiredRight = nullptr;
+        RE::TESBoundObject* desiredLeft = nullptr;
     };
 
     class BowModeController final : public IHotkeyCallbacks {
@@ -70,7 +94,9 @@ namespace BowInput {
         void UpdateSmartMode(RE::PlayerCharacter* player, float dt);
         [[nodiscard]] bool UpdateExitPending(float dt);
         void PumpAttackHold(float dt);
-        void PumpPostExitAttackTap();
+        void PumpPostExitAction(RE::PlayerCharacter* player, bool inputBlocked);
+        [[nodiscard]] bool ShouldSwallowButton(RE::INPUT_DEVICE dev, std::uint32_t idCode, std::string_view ue) const;
+        void CancelPostExitAction(std::string_view reason);
 
         void OnAnimEvent(std::string_view tag, RE::PlayerCharacter* player);
 
@@ -84,14 +110,14 @@ namespace BowInput {
         ModeState& Mode() noexcept { return mode_; }
         ExitState& Exit() noexcept { return exit_; }
         AttackHoldState& AttackHold() noexcept { return attackHold_; }
-        PostExitAttackState& PostExitAttack() noexcept { return postExitAttack_; }
+        PostExitActionState& PostExitAction() noexcept { return postExitAction_; }
 
         const ModeState& Mode() const noexcept { return mode_; }
         const ExitState& Exit() const noexcept { return exit_; }
 
         void UpdateUnequipGate() noexcept;
 
-        void CompleteExit();
+        void CompleteExit(ExitReason reason = ExitReason::Normal);
         void ProcessSpecialEvents(RE::InputEvent* const* a_events, RE::PlayerCharacter* player);
 
     private:
@@ -100,7 +126,7 @@ namespace BowInput {
         ModeState mode_;
         ExitState exit_;
         AttackHoldState attackHold_;
-        PostExitAttackState postExitAttack_;
+        PostExitActionState postExitAction_;
 
         void OnKeyPressed(RE::PlayerCharacter* player);
         void OnKeyReleased();
@@ -110,7 +136,7 @@ namespace BowInput {
         static void EnterBowMode(RE::PlayerCharacter* player, RE::ActorEquipManager* equipMgr,
                                  BowState::IntegratedBowState& st);
         static void ExitBowMode(RE::PlayerCharacter* player, RE::ActorEquipManager* equipMgr,
-                                BowState::IntegratedBowState& st);
+                                BowState::IntegratedBowState& st, ExitReason reason);
 
         void ScheduleExitBowMode(bool waitForEquip, int delayMs);
         static void ScheduleAutoAttackDraw();
@@ -126,6 +152,12 @@ namespace BowInput {
 
         static void StartAutoAttackDraw();
         static void StopAutoAttackDraw();
+
+        void StartGraceCancel(RE::PlayerCharacter* player, const RE::ButtonEvent* btn, std::string_view ue);
+        void OnPostExitFreshPress(const RE::ButtonEvent* btn, std::string_view ue);
+        [[nodiscard]] bool IsPostExitEquipmentReady(RE::PlayerCharacter* player);
+        void SendPostExitButton(float buttonValue, float heldSecs) const;
+        void FinishPostExitAction();
     };
 
 }
