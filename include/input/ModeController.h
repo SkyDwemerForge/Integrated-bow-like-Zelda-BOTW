@@ -1,8 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 
+#include "Input/AttackDelivery.h"
 #include "Input/HotkeyDetector.h"
+#include "Input/Observation.h"
 #include "Input/InputTiming.h"
 #include "PCH.h"
 
@@ -30,21 +33,13 @@ namespace BowInput {
         int delayMs = 0;
     };
 
-    struct AttackHoldState {
-        std::atomic_bool active{false};
-        std::atomic<float> secs{0.0f};
-        bool arrowAttachConfirmed = false;
-        std::uint64_t watchdogAtMs = 0;
-        std::uint8_t retryCount = 0;
-    };
-
     enum class ExitReason : std::uint8_t { Normal, AttackOrBlock };
 
     enum class PostExitStage : std::uint8_t { Idle, WaitingReady, Pressed, Draining };
     enum class PostExitButton : std::uint8_t { Right, Left };
     enum class PostExitShape : std::uint8_t { Tap, Mirror };
 
-    // Action replayed with the previous equipment after an attack or block cancels the Hold grace period.
+    // Action replayed with the previous equipment after an attack or block ends bow mode (Hold with Auto Attack).
     struct PostExitActionState {
         PostExitStage stage = PostExitStage::Idle;
         PostExitButton button = PostExitButton::Right;
@@ -69,6 +64,15 @@ namespace BowInput {
         // What each hand gets back on exit (nullptr = empty hand). May be a spell.
         RE::TESBoundObject* desiredRight = nullptr;
         RE::TESBoundObject* desiredLeft = nullptr;
+
+        // Spec 004 (T043): the game refused the Press; the next one waits for a change of state (G7).
+        bool waitSignal = false;
+        std::uint32_t retries = 0;
+        // The handler got a Press from this action and no Release yet.
+        bool handlerHeld = false;
+        // Hold sequence of a Mirror (block): one command id, traced on its first and last frame.
+        std::uint32_t holdCmdId = 0;
+        std::uint32_t holdFrames = 0;
     };
 
     class BowModeController final : public IHotkeyCallbacks {
@@ -92,8 +96,10 @@ namespace BowInput {
         void OnHotkeyAcceptedReleased(RE::PlayerCharacter* player, bool blocked) override;
 
         void UpdateSmartMode(RE::PlayerCharacter* player, float dt);
+        // A hold release that happened while a menu blocked input is applied once the menu closes, if the hotkey
+        // is still up. Without it, bow mode (and a drawn bow) outlives the hold.
+        void ApplyReleaseHeldOverMenu(bool blocked);
         [[nodiscard]] bool UpdateExitPending(float dt);
-        void PumpAttackHold(float dt);
         void PumpPostExitAction(RE::PlayerCharacter* player, bool inputBlocked);
         [[nodiscard]] bool ShouldSwallowButton(RE::INPUT_DEVICE dev, std::uint32_t idCode, std::string_view ue) const;
         void CancelPostExitAction(std::string_view reason);
@@ -109,7 +115,6 @@ namespace BowInput {
 
         ModeState& Mode() noexcept { return mode_; }
         ExitState& Exit() noexcept { return exit_; }
-        AttackHoldState& AttackHold() noexcept { return attackHold_; }
         PostExitActionState& PostExitAction() noexcept { return postExitAction_; }
 
         const ModeState& Mode() const noexcept { return mode_; }
@@ -120,13 +125,17 @@ namespace BowInput {
         void CompleteExit(ExitReason reason = ExitReason::Normal);
         void ProcessSpecialEvents(RE::InputEvent* const* a_events, RE::PlayerCharacter* player);
 
+        // Signals for the post-exit retries (same as AutoAttackController). Call before PumpPostExitAction.
+        void OnObservations(std::span<const Observation> observations);
+
     private:
         BowModeController() = default;
 
         ModeState mode_;
         ExitState exit_;
-        AttackHoldState attackHold_;
         PostExitActionState postExitAction_;
+        bool releasedOverMenu_ = false;
+        bool postExitSignal_ = false;
 
         void OnKeyPressed(RE::PlayerCharacter* player);
         void OnKeyReleased();
@@ -139,7 +148,6 @@ namespace BowInput {
                                 BowState::IntegratedBowState& st, ExitReason reason);
 
         void ScheduleExitBowMode(bool waitForEquip, int delayMs);
-        static void ScheduleAutoAttackDraw();
 
         void ResetExitState();
 
@@ -150,14 +158,15 @@ namespace BowInput {
         void UpdateExitEquipWait(float dt);
         [[nodiscard]] bool IsExitDelayReady(float dt);
 
-        static void StartAutoAttackDraw();
-        static void StopAutoAttackDraw();
-
         void StartGraceCancel(RE::PlayerCharacter* player, const RE::ButtonEvent* btn, std::string_view ue);
         void OnPostExitFreshPress(const RE::ButtonEvent* btn, std::string_view ue);
         [[nodiscard]] bool IsPostExitEquipmentReady(RE::PlayerCharacter* player);
-        void SendPostExitButton(float buttonValue, float heldSecs) const;
+        // Delivers one phase of the post-exit action straight to the attack handler (spec 004, R1).
+        AttackCommand SendPostExitButton(AttackPhase phase, float heldSecs, bool suppress = false);
+        void EndPostExitHoldTrace();
         void FinishPostExitAction();
+        // FR-016/FR-023: Hold with Auto Attack, bow mode active or in the exit grace period.
+        [[nodiscard]] bool CanCancelBowMode() const;
     };
 
 }

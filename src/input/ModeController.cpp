@@ -5,11 +5,13 @@
 #include <string_view>
 
 #include "Config/Config.h"
+#include "Input/AttackDelivery.h"
+#include "Input/AutoAttackController.h"
+#include "Input/BowTrace.h"
 #include "Input/HotkeyRuntime.h"
 #include "Input/InputGate.h"
 #include "Input/InputState.h"
 #include "Input/InputTiming.h"
-#include "Input/SyntheticInput.h"
 #include "PCH.h"
 #include "Patchs/HiddenItemsPatch.h"
 #include "Patchs/SkipEquipController.h"
@@ -86,9 +88,23 @@ namespace BowInput {
         }
 
         constexpr std::uint64_t kWaitLogIntervalMs = 100;
-        // Mouse codes the game binds to each attack event by default (log of 2026-12-09: 0 = Right, 1 = Left).
-        constexpr std::uint32_t kRightAttackMouseIdCode = 0;
-        constexpr std::uint32_t kLeftAttackMouseIdCode = 1;
+
+        [[maybe_unused]] constexpr std::string_view ActionKindName(ActionKind kind) noexcept {
+            switch (kind) {
+                case ActionKind::Accepted:
+                    return "accepted";
+                case ActionKind::Refused:
+                    return "refused";
+                default:
+                    return "none";
+            }
+        }
+
+        bool IsHotkeyButton(RE::INPUT_DEVICE dev, std::uint32_t idCode) {
+            const int unified = InputUtil::ToUnifiedIndex(dev, static_cast<int>(idCode));
+            if (unified < 0) return false;
+            return std::ranges::any_of(GetHotkeyConfig().bowCombo, [unified](int v) { return v == unified; });
+        }
 
         [[maybe_unused]] constexpr const char* ButtonName(PostExitButton b) noexcept {
             return b == PostExitButton::Left ? "Left" : "Right";
@@ -205,6 +221,7 @@ namespace BowInput {
 
     void BowModeController::OnHotkeyAcceptedPressed(RE::PlayerCharacter* player, bool blocked) {
         hotkeyDown = true;
+        releasedOverMenu_ = false;
 
         if (!mode_.smartMode) {
             if (!blocked) {
@@ -234,11 +251,15 @@ namespace BowInput {
         if (!mode_.smartMode) {
             if (!blocked) {
                 OnKeyReleased();
+            } else {
+                releasedOverMenu_ = BowState::IsUsingBow();
             }
             return;
         }
 
         if (blocked) {
+            // Smart: only a long press (already in hold mode) ends with the release; a click is dropped as before.
+            releasedOverMenu_ = mode_.holdMode && !mode_.smartPending && BowState::IsUsingBow();
             ResetSmartState();
             return;
         }
@@ -255,6 +276,14 @@ namespace BowInput {
 
         OnKeyReleased();
         ResetSmartState();
+    }
+
+    void BowModeController::ApplyReleaseHeldOverMenu(bool blocked) {
+        if (!releasedOverMenu_ || blocked) return;
+        releasedOverMenu_ = false;
+        if (hotkeyDown || !BowState::IsUsingBow()) return;
+        BOW_TRACE("mode release-over-menu");
+        OnKeyReleased();
     }
 
     void BowModeController::UpdateSmartMode(RE::PlayerCharacter* player, float dt) {
@@ -294,42 +323,6 @@ namespace BowInput {
         return false;
     }
 
-    void BowModeController::PumpAttackHold(float dt) {
-        if (!attackHold_.active.load(std::memory_order_relaxed)) return;
-
-        if (!BowState::IsAutoAttackHeld()) {
-            attackHold_.active.store(false, std::memory_order_relaxed);
-            attackHold_.secs.store(0.0f, std::memory_order_relaxed);
-            return;
-        }
-
-        constexpr std::uint8_t kMaxRetries = 6;
-        if (!attackHold_.arrowAttachConfirmed && attackHold_.watchdogAtMs != 0 && NowMs() >= attackHold_.watchdogAtMs) {
-            if (attackHold_.retryCount >= kMaxRetries) {
-                StopAutoAttackDraw();
-                BowState::SetAutoAttackHeld(false);
-                attackHold_.watchdogAtMs = 0;
-                attackHold_.retryCount = 0;
-                return;
-            }
-
-            attackHold_.retryCount++;
-            StopAutoAttackDraw();
-
-            attackHold_.active.store(true, std::memory_order_relaxed);
-            BowState::SetAutoAttackHeld(true);
-            StartAutoAttackDraw();
-            return;
-        }
-
-        float cur = attackHold_.secs.load(std::memory_order_relaxed);
-        cur += dt;
-        attackHold_.secs.store(cur, std::memory_order_relaxed);
-
-        auto* ev = BowState::detail::MakeAttackButtonEvent(1.0f, cur);
-        BowState::detail::DispatchAttackButtonEvent(ev);
-    }
-
     void BowModeController::PumpPostExitAction(RE::PlayerCharacter* player, bool inputBlocked) {
         auto& action = postExitAction_;
         const std::uint64_t now = NowMs();
@@ -359,12 +352,31 @@ namespace BowInput {
                     CancelPostExitAction("released");
                     return;
                 }
+                // G7: after a refusal, the next Press waits for a change of state.
+                if (action.waitSignal) {
+                    if (!postExitSignal_) return;
+                    action.waitSignal = false;
+                    ++action.retries;
+                    BOW_DEBUG_LOG("[GraceCancel] retry n={} t={}", action.retries, now - action.startedAtMs);
+                }
                 if (!IsPostExitEquipmentReady(player)) return;
 
                 BOW_DEBUG_LOG("[GraceCancel] ready t={}", now - action.startedAtMs);
-                BOW_DEBUG_LOG("[GraceCancel] press button={} shape={}", ButtonName(action.button),
-                              ShapeName(action.shape));
-                SendPostExitButton(1.0f, 0.0f);
+                const AttackCommand cmd = SendPostExitButton(AttackPhase::Press, 0.0f);
+                BOW_DEBUG_LOG("[GraceCancel] press cmd={} button={} shape={} result={} action={}", cmd.id,
+                              ButtonName(action.button), ShapeName(action.shape),
+                              cmd.delivery.delivered ? "delivered" : ReasonName(cmd.delivery.reason),
+                              ActionKindName(cmd.action.kind));
+                if (!cmd.delivery.delivered) {
+                    // Research R3: every not-delivered reason is permanent.
+                    CancelPostExitAction(ReasonName(cmd.delivery.reason));
+                    return;
+                }
+                if (cmd.action.kind == ActionKind::Refused) {
+                    action.waitSignal = true;
+                    return;
+                }
+                // Accepted, or no attack action linked (a block may run another action): the press is done.
                 action.pressedAtMs = now;
                 action.stage = PostExitStage::Pressed;
                 return;
@@ -378,13 +390,27 @@ namespace BowInput {
                                                           ? heldMs >= kPostExitTapMs
                                                           : !IsPostExitSourceDown(action));
                 if (release) {
-                    SendPostExitButton(0.0f, heldSecs);
-                    BOW_DEBUG_LOG("[GraceCancel] release held={}", heldMs);
+                    const AttackCommand cmd = SendPostExitButton(AttackPhase::Release, heldSecs);
+                    BOW_DEBUG_LOG("[GraceCancel] release cmd={} held={}", cmd.id, heldMs);
                     FinishPostExitAction();
                     return;
                 }
 
-                SendPostExitButton(1.0f, heldSecs);
+                SendPostExitButton(AttackPhase::Hold, heldSecs);
+                return;
+            }
+        }
+    }
+
+    void BowModeController::OnObservations(std::span<const Observation> observations) {
+        postExitSignal_ = false;
+        if (postExitAction_.stage != PostExitStage::WaitingReady) return;
+        for (const auto& obs : observations) {
+            const bool signal = (obs.kind == ObservationKind::Annotation && !obs.duplicate) ||
+                                (obs.kind == ObservationKind::Clip && obs.clipPhase == ClipPhase::Deactivate) ||
+                                (obs.kind == ObservationKind::GraphNotify && obs.accepted);
+            if (signal) {
+                postExitSignal_ = true;
                 return;
             }
         }
@@ -404,7 +430,10 @@ namespace BowInput {
 
         if (action.stage == PostExitStage::Pressed) {
             const auto heldMs = NowMs() - action.pressedAtMs;
-            SendPostExitButton(0.0f, std::max(static_cast<float>(heldMs) / 1000.0f, 0.001f));
+            SendPostExitButton(AttackPhase::Release, std::max(static_cast<float>(heldMs) / 1000.0f, 0.001f));
+        } else if (action.handlerHeld) {
+            // A refused Press is still held by the handler: clear it without letting a release action run (G4).
+            SendPostExitButton(AttackPhase::Release, 0.1f, true);
         }
 
         BOW_DEBUG_LOG("[GraceCancel] discard reason={} stage={}", reason, StageName(action.stage));
@@ -471,27 +500,47 @@ namespace BowInput {
 
         if (action.stage == PostExitStage::Pressed && dev == action.srcDevice && idCode == action.srcIdCode) {
             const auto heldMs = NowMs() - action.pressedAtMs;
-            SendPostExitButton(0.0f, std::max(static_cast<float>(heldMs) / 1000.0f, 0.001f));
+            SendPostExitButton(AttackPhase::Release, std::max(static_cast<float>(heldMs) / 1000.0f, 0.001f));
             BOW_DEBUG_LOG("[GraceCancel] superseded held={}", heldMs);
             BOW_DEBUG_LOG("[GraceCancel] idle");
             action = {};
         }
     }
 
-    void BowModeController::SendPostExitButton(float buttonValue, float heldSecs) const {
-        static const RE::BSFixedString rightUe{"Right Attack/Block"};
-        static const RE::BSFixedString leftUe{"Left Attack/Block"};
+    AttackCommand BowModeController::SendPostExitButton(AttackPhase phase, float heldSecs, bool suppress) {
+        auto& action = postExitAction_;
 
-        const auto& action = postExitAction_;
-        const bool left = action.button == PostExitButton::Left;
+        AttackCommand cmd;
+        cmd.hand = action.button == PostExitButton::Left ? AttackHand::Left : AttackHand::Right;
+        cmd.phase = phase;
+        cmd.origin = AttackOrigin::PostExit;
+        cmd.suppressRelease = suppress;
 
-        // The game resolves the action by the user event; keep the mouse code when the click came from the mouse.
-        std::uint32_t idCode = left ? kLeftAttackMouseIdCode : kRightAttackMouseIdCode;
-        if (action.srcDevice == RE::INPUT_DEVICE::kMouse) idCode = action.srcIdCode;
+        bool traceLine = true;
+        if (phase == AttackPhase::Hold) {
+            if (action.holdFrames == 0) action.holdCmdId = NextAttackCommandId();
+            cmd.id = action.holdCmdId;
+            traceLine = action.holdFrames == 0;
+            ++action.holdFrames;
+        } else {
+            EndPostExitHoldTrace();
+            cmd.id = NextAttackCommandId();
+        }
 
-        auto* ev = BowState::detail::MakeGenericButtonEvent(RE::INPUT_DEVICE::kMouse, left ? leftUe : rightUe, idCode,
-                                                            buttonValue, heldSecs);
-        BowState::detail::EnqueueSyntheticEvent(ev);
+        const bool delivered = AttackDelivery::Deliver(cmd, heldSecs, traceLine);
+        if (delivered && phase == AttackPhase::Press) action.handlerHeld = true;
+        if (delivered && phase == AttackPhase::Release) action.handlerHeld = false;
+        return cmd;
+    }
+
+    void BowModeController::EndPostExitHoldTrace() {
+        auto& action = postExitAction_;
+        if (action.holdFrames != 0) {
+            BOW_TRACE("cmd={} deliver hand={} phase=Hold last n={} origin=PostExit", action.holdCmdId,
+                      action.button == PostExitButton::Left ? "L" : "R", action.holdFrames);
+        }
+        action.holdCmdId = 0;
+        action.holdFrames = 0;
     }
 
     bool BowModeController::IsPostExitEquipmentReady(RE::PlayerCharacter* player) {
@@ -557,40 +606,12 @@ namespace BowInput {
             }
         }
 
+        // The auto attack itself lives in AutoAttackController (spec 004), which reads the bow state on its own.
         if (tag == "EnableBumper"sv) {
             BowState::SetBowEquipped(true);
-
-            const bool waiting = BowState::IsWaitingAutoAfterEquip();
-            const bool usingBow = BowState::IsUsingBow();
-            const bool autoDraw = IsAutoDrawEnabled();
-            const bool hkDown = hotkeyDown;
-            const bool holdMode = mode_.holdMode;
-
-            if (waiting && usingBow && holdMode && autoDraw && hkDown) {
-                BowState::SetWaitingAutoAfterEquip(false);
-                if (!BowState::IsAutoAttackHeld()) {
-                    BowState::SetAutoAttackHeld(true);
-                    StartAutoAttackDraw();
-                }
-            }
-
+            BowState::SetWaitingAutoAfterEquip(false);
         } else if (tag == "WeaponSheathe"sv) {
             OnWeaponSheathe(player);
-
-        } else if (tag == "bowReset"sv) {
-            const bool autoDraw = IsAutoDrawEnabled();
-            const bool autoHeld = BowState::IsAutoAttackHeld();
-            const bool hkDown = hotkeyDown;
-
-            if (autoDraw && autoHeld && hkDown) {
-                StopAutoAttackDraw();
-                BowState::SetAutoAttackHeld(true);
-                StartAutoAttackDraw();
-            }
-        } else if (tag == "arrowAttach"sv) {
-            attackHold_.arrowAttachConfirmed = true;
-            attackHold_.watchdogAtMs = 0;
-            attackHold_.retryCount = 0;
         }
     }
 
@@ -663,8 +684,7 @@ namespace BowInput {
         sheathRequestedByPlayer.store(false, std::memory_order_relaxed);
 
         fakeEnableBumperAtMs = 0;
-        attackHold_.active.store(false, std::memory_order_relaxed);
-        attackHold_.secs.store(0.0f, std::memory_order_relaxed);
+        AutoAttackController::Get().RequestReset("force-exit");
 
         exit_.pending = false;
         exit_.waitForEquip = false;
@@ -699,18 +719,9 @@ namespace BowInput {
         }
 
         if (mode_.holdMode) {
-            if (!st.isUsingBow) {
-                EnterBowMode(player, equipMgr, st);
-                return;
-            }
-            if (IsAutoDrawEnabled()) {
-                if (BowState::IsBowEquipped()) {
-                    BowState::SetAutoAttackHeld(true);
-                    StartAutoAttackDraw();
-                } else {
-                    ScheduleAutoAttackDraw();
-                }
-            }
+            // Already in bow mode (hotkey pressed again during the exit delay): AutoAttackController draws again on
+            // its own while the hotkey is held.
+            if (!st.isUsingBow) EnterBowMode(player, equipMgr, st);
         } else {
             if (st.isUsingBow) {
                 ScheduleExitBowMode(!BowState::IsBowEquipped(), 0);
@@ -725,13 +736,8 @@ namespace BowInput {
         if (!RE::ActorEquipManager::GetSingleton()) return;
         if (!BowState::Get().isUsingBow) return;
 
-        const bool autoDraw = IsAutoDrawEnabled();
+        // AutoAttackController sees the hotkey released and fires in this same frame.
         const auto delayMs = static_cast<int>(GetSheathedDelayMs() + 0.5f);
-
-        if (autoDraw && BowState::IsAutoAttackHeld()) {
-            StopAutoAttackDraw();
-            BowState::SetAutoAttackHeld(false);
-        }
 
         ScheduleExitBowMode(!BowState::IsBowEquipped(), delayMs);
     }
@@ -806,8 +812,6 @@ namespace BowInput {
 
         if (!alreadyDrawn) SetWeaponDrawn(player, true);
 
-        BowState::SetAutoAttackHeld(false);
-
         const bool shouldWaitAuto = ctrl.mode_.holdMode && IsAutoDrawEnabled() && ctrl.hotkeyDown;
         BowState::SetWaitingAutoAfterEquip(shouldWaitAuto);
 
@@ -853,12 +857,6 @@ namespace BowInput {
         exit_.delayMs = delayMs;
     }
 
-    void BowModeController::ScheduleAutoAttackDraw() {
-        if (!RE::PlayerCharacter::GetSingleton()) return;
-        if (!BowState::Get().isUsingBow) return;
-        BowState::SetWaitingAutoAfterEquip(true);
-    }
-
     void BowModeController::UpdateExitEquipWait(float dt) {
         if (!exit_.waitForEquip || BowState::IsBowEquipped()) return;
 
@@ -896,31 +894,6 @@ namespace BowInput {
         exit_.delayMs = 0;
 
         ResetSmartState();
-    }
-
-    void BowModeController::StartAutoAttackDraw() {
-        auto& ctrl = Get();
-        ctrl.attackHold_.active.store(true, std::memory_order_relaxed);
-        ctrl.attackHold_.secs.store(0.0f, std::memory_order_relaxed);
-        ctrl.attackHold_.arrowAttachConfirmed = false;
-        ctrl.attackHold_.watchdogAtMs = NowMs() + 400;
-        ctrl.sheathRequestedByPlayer.store(false, std::memory_order_relaxed);
-
-        auto* ev = BowState::detail::MakeAttackButtonEvent(1.0f, 0.0f);
-        BowState::detail::DispatchAttackButtonEvent(ev);
-    }
-
-    void BowModeController::StopAutoAttackDraw() {
-        auto& ctrl = Get();
-
-        float held = ctrl.attackHold_.secs.load(std::memory_order_relaxed);
-        if (held <= 0.0f) held = 0.1f;
-
-        auto* ev = BowState::detail::MakeAttackButtonEvent(0.0f, held);
-        BowState::detail::DispatchAttackButtonEvent(ev);
-
-        ctrl.attackHold_.active.store(false, std::memory_order_relaxed);
-        ctrl.attackHold_.secs.store(0.0f, std::memory_order_relaxed);
     }
 
     bool BowModeController::IsWeaponDrawn(RE::Actor const* actor) {
@@ -973,25 +946,36 @@ namespace BowInput {
             }
 
             {
-                auto const& cfg = IntegratedBow::GetBowConfig();
                 const bool isMouse = (dev == RE::INPUT_DEVICE::kMouse);
                 const bool isGp = (dev == RE::INPUT_DEVICE::kGamepad);
+                if (!(isMouse || isGp) || !InputGate::IsAttackEvent(ue)) continue;
+                // A hotkey bound to an attack button is the hotkey, not a click.
+                if (IsHotkeyButton(dev, btn->idCode)) continue;
 
-                if ((isMouse || isGp) && InputGate::IsAttackEvent(ue) &&
-                    postExitAction_.stage != PostExitStage::Idle) {
+                if (postExitAction_.stage != PostExitStage::Idle) {
                     OnPostExitFreshPress(btn, ue);
                     continue;
                 }
 
-                if (cfg.cancelHoldExitDelayOnAttackPatch.load(std::memory_order_relaxed) && (isMouse || isGp) &&
-                    InputGate::IsAttackEvent(ue) && IsInHoldAutoExitDelay() &&
-                    !attackHold_.active.load(std::memory_order_relaxed) &&
-                    postExitAction_.stage == PostExitStage::Idle) {
+                // FR-016/FR-023: in Hold with Auto Attack, a real attack or block ends bow mode at any moment, also
+                // with the bow drawn, and never fires. Runs before the hotkey of this frame is read: the click wins.
+                if (CanCancelBowMode()) {
+                    [[maybe_unused]] const bool grace = IsInHoldAutoExitDelay();
+                    [[maybe_unused]] const AutoAttackState from = AutoAttackController::Get().BeginCancel();
+                    BOW_TRACE("cancel source={} device={} while={}", InputGate::IsLeftAttackEvent(ue) ? "L" : "R",
+                              DeviceName(dev),
+                              grace && from == AutoAttackState::Idle ? "Grace"sv : AutoAttackStateName(from));
                     StartGraceCancel(player, btn, ue);
+                    // FR-022: bow mode does not come back while the hotkey stays held.
                     rt.suppressUntilReleased = true;
                 }
             }
         }
+    }
+
+    bool BowModeController::CanCancelBowMode() const {
+        if (!mode_.holdMode || !IsAutoDrawEnabled()) return false;
+        return BowState::IsUsingBow() || IsInHoldAutoExitDelay();
     }
 
     void BowModeController::ResetSmartState() {

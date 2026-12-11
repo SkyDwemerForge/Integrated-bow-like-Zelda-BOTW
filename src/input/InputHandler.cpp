@@ -6,11 +6,16 @@
 #include <string_view>
 
 #include "Config/Config.h"
+#include "Input/AttackDelivery.h"
+#include "Input/AutoAttackController.h"
+#include "Input/BowTrace.h"
+#include "Input/EngineObservers.h"
 #include "Input/HotkeyDetector.h"
 #include "Input/InputGate.h"
 #include "Input/InputState.h"
 #include "Input/InputTiming.h"
 #include "Input/ModeController.h"
+#include "Input/Observation.h"
 #include "Input/ReplayState.h"
 #include "PCH.h"
 #include "Patchs/SkipEquipController.h"
@@ -140,6 +145,21 @@ namespace BowInput {
                     "[InputHandler] ReconcilePressedKeysWithPhysicalState: reset runtime after clearing stuck keys");
             }
         }
+
+        // Reads what the engine observers recorded since the last frame (spec 004, research R10): the trace, the
+        // command linking (AttackDelivery) and the auto attack signals.
+        void DrainObservations() {
+            static std::vector<Observation> s_observations;  // NOSONAR
+            if (const std::uint32_t dropped = ObservationQueue::Get().Drain(s_observations); dropped != 0) {
+                BOW_TRACE("queue dropped={}", dropped);
+            }
+            for (const auto& obs : s_observations) {
+                TraceObservation(obs);
+            }
+            AttackDelivery::OnObservations(s_observations);
+            BowModeController::Get().OnObservations(s_observations);
+            AutoAttackController::Get().OnObservations(s_observations);
+        }
     }
 
     const HotkeyConfig& GetHotkeyConfig() noexcept { return g_hotkeyConfig; }
@@ -147,6 +167,7 @@ namespace BowInput {
     HotkeyRuntime& GetHotkeyRuntimeMut() noexcept { return g_hotkeyRuntime; }
 
     void ProcessBowLogic(float dt) {
+        DrainObservations();
         ReconcilePressedKeysWithPhysicalState();
 
         auto* player = RE::PlayerCharacter::GetSingleton();
@@ -181,6 +202,7 @@ namespace BowInput {
             }
         }
 
+        ctrl.ApplyReleaseHeldOverMenu(blocked);
         ctrl.UpdateSmartMode(player, dt);
 
         if (ctrl.UpdateExitPending(dt)) {
@@ -193,7 +215,11 @@ namespace BowInput {
         }
 
         ctrl.PumpPostExitAction(player, blocked);
-        ctrl.PumpAttackHold(dt);
+
+        AutoAttackController::Get().Update(player, dt, blocked);
+        // Release build filter: the observers record the player only while a controller needs it (T030).
+        ObservationQueue::SetAcceptingPlayerObservations(AutoAttackController::Get().WantsObservations() ||
+                                                         ctrl.PostExitAction().stage != PostExitStage::Idle);
 
         if (ctrl.fakeEnableBumperAtMs != 0 && NowMs() >= ctrl.fakeEnableBumperAtMs) {
             BOW_DEBUG_LOG("[InputHandler] ProcessBowLogic: fake EnableBumper fired");
@@ -232,6 +258,7 @@ namespace BowInput {
         auto& ctrl = BowModeController::Get();
         ctrl.hotkeyDown = false;
         ctrl.PostExitAction() = {};
+        AutoAttackController::Get().RequestReset("mode");
         ctrl.Mode().smartPending = false;
         ctrl.Mode().smartTimer = 0.0f;
         ctrl.Mode().smartImmediatePressStarted = false;
@@ -331,6 +358,7 @@ namespace BowInput {
         auto* player = RE::PlayerCharacter::GetSingleton();
         if (!actor || actor != player) return;
         const std::string_view tag{ev->tag.c_str(), ev->tag.size()};
+        EngineObservers::RecordAnnotation(tag);
         BowModeController::Get().OnAnimEvent(tag, player);
     }
 
