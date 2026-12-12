@@ -43,6 +43,18 @@ namespace BowState {
         float pendingFinalizeExtrasTimer{0.0f};
         RE::TESBoundObject* pendingDesiredRight{nullptr};
         RE::TESBoundObject* pendingDesiredLeft{nullptr};
+
+        // Spec 009: watches each return until the hands settle (the spec 003 "ready" rule), for the trace line
+        // "skip-return done". Runs on every return, with or without extras.
+        bool returnWatchActive{false};
+        std::uint64_t returnWatchStartMs{0};
+        RE::TESBoundObject* returnWatchRight{nullptr};
+        RE::TESBoundObject* returnWatchLeft{nullptr};
+        bool returnWatchDrawn{false};
+        bool returnWatchSawSwap{false};
+        bool returnWatchSkip{false};
+        // Token of the window the return opened (research R4): closed when the return ends.
+        std::uint64_t returnWatchSkipToken{0};
     };
 
     IntegratedBowState& Get();

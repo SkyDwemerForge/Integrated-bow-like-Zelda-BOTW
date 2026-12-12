@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 #include <vector>
 
 #include "PCH.h"
@@ -26,4 +27,9 @@ namespace BowState {
     [[nodiscard]] bool IsRestoringLoadout() noexcept;
 
     void UpdateDeferredFinalize(RE::PlayerCharacter* player, RE::ActorEquipManager* equipMgr, float dt);
+
+#ifdef INTEGRATEDBOW_DEBUG
+    // Spec 009 trace: the engine's PlayerCharacter::lastOneHandItems, as "<form|empty>,<form|empty>".
+    [[nodiscard]] std::string LastOneHandItemsText(RE::PlayerCharacter const* player);
+#endif
 }

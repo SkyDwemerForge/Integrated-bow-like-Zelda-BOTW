@@ -186,10 +186,18 @@ namespace BowInput {
             return IsKnownSpellOrItem(player, base) ? base : nullptr;
         }
 
-        RE::TESBoundObject* EquippedSpellInHand(RE::PlayerCharacter* player, bool leftHand) {
+        // Spells and scrolls have no hand entry (GetEquippedEntryData): read them from the hand itself. A scroll is an
+        // inventory item and comes back through EquipObject (spec 009, research R9).
+        RE::TESBoundObject* EquippedMagicInHand(RE::PlayerCharacter* player, bool leftHand) {
             auto* obj = player ? player->GetEquippedObject(leftHand) : nullptr;
-            if (!obj || !obj->Is(RE::FormType::Spell)) return nullptr;
+            if (!obj || !(obj->Is(RE::FormType::Spell) || obj->Is(RE::FormType::Scroll))) return nullptr;
             return obj->As<RE::TESBoundObject>();
+        }
+
+        const char* CaptureKind(bool hasEntry, RE::TESBoundObject const* base) {
+            if (hasEntry) return "item";
+            if (!base) return "empty";
+            return base->Is(RE::FormType::Scroll) ? "scroll" : "spell";
         }
     }
 
@@ -820,16 +828,19 @@ namespace BowInput {
         auto* rightEntry = player->GetEquippedEntryData(false);
         auto* leftEntry = player->GetEquippedEntryData(true);
 
-        // A spell is not an inventory item, so a hand holding one has no entry: record the spell itself.
-        auto* rightBase = rightEntry ? rightEntry->object : EquippedSpellInHand(player, false);
-        auto* leftBase = leftEntry ? leftEntry->object : EquippedSpellInHand(player, true);
+        // A spell or a scroll in a hand has no entry: record the form itself.
+        auto* rightBase = rightEntry ? rightEntry->object : EquippedMagicInHand(player, false);
+        auto* leftBase = leftEntry ? leftEntry->object : EquippedMagicInHand(player, true);
 
         BOW_DEBUG_LOG("[Equip] enter capture hand=right kind={} form={:08X} name='{}'",
-                      rightEntry ? "item" : (rightBase ? "spell" : "empty"), FormIDOf(rightBase),
+                      CaptureKind(rightEntry != nullptr, rightBase), FormIDOf(rightBase),
                       rightBase ? rightBase->GetName() : "");
         BOW_DEBUG_LOG("[Equip] enter capture hand=left kind={} form={:08X} name='{}'",
-                      leftEntry ? "item" : (leftBase ? "spell" : "empty"), FormIDOf(leftBase),
+                      CaptureKind(leftEntry != nullptr, leftBase), FormIDOf(leftBase),
                       leftBase ? leftBase->GetName() : "");
+#ifdef INTEGRATEDBOW_DEBUG
+        BOW_TRACE("enter last1h={}", BowState::LastOneHandItemsText(player));
+#endif
 
         BowState::SetPrevWeapons(rightBase, GetPrimaryExtra(rightEntry), leftBase, GetPrimaryExtra(leftEntry));
 
@@ -841,7 +852,7 @@ namespace BowInput {
         auto const& cfg = IntegratedBow::GetBowConfig();
 
         if (cfg.skipEquipBowAnimationPatch.load(std::memory_order_relaxed)) {
-            IntegratedBow::SkipEquipController::EnableAndArmDisable(player, kDisableSkipEquipDelayMs);
+            IntegratedBow::SkipEquipController::EnableAndArmDisable(player, kDisableSkipEquipDelayMs, "bow-enter");
         }
 
         BowState::LogEquipCall("enter", true, bow, bowExtra);
