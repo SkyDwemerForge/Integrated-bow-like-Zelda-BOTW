@@ -35,6 +35,15 @@ namespace BowState {
         st.pendingDesiredRight = nullptr;
         st.pendingDesiredLeft = nullptr;
 
+        st.returnWatchActive = false;
+        st.returnWatchStartMs = 0;
+        st.returnWatchRight = nullptr;
+        st.returnWatchLeft = nullptr;
+        st.returnWatchDrawn = false;
+        st.returnWatchSawSwap = false;
+        st.returnWatchSkip = false;
+        st.returnWatchSkipToken = 0;
+
         st.prevExtraEquipped.clear();
     }
 }

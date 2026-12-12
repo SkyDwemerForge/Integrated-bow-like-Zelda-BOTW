@@ -1,12 +1,12 @@
 #pragma once
 
-#include <optional>
-
 #include "DIII_API.h"
 #include "PCH.h"
+#include "State/BowSets.h"
 #include "State/ChosenBow.h"
 
 namespace IntegratedBow {
+    // Matches the arrow of any visible set (1..N), not only the active one.
     class SelectedArrowCondition final : public DIII::ICondition {
     public:
         explicit SelectedArrowCondition(const Json::Value&) {}
@@ -21,12 +21,18 @@ namespace IntegratedBow {
                 return false;
             }
 
-            auto* preferred = BowState::GetPreferredArrow();
-            if (!preferred) {
-                return false;
+            if (ammo == BowState::GetPreferredArrow()) {
+                return true;
             }
 
-            return ammo == preferred;
+            const auto formID = ammo->GetFormID();
+            const int count = BowState::BowSets::VisibleCount();
+            for (int i = 0; i < count; ++i) {
+                if (BowState::BowSets::At(static_cast<std::size_t>(i)).arrowFormID == formID) {
+                    return true;
+                }
+            }
+            return false;
         }
     };
 }
